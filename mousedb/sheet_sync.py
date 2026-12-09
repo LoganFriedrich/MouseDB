@@ -30,12 +30,12 @@ its own delete-and-reimport (it must undo both together) and then
 after_gui_replace, which copies the animal details and does the after-import
 step below, and its ledger line carries "mode": "replace". Both used to
 call the importer and write a ledger line only: the animal details,
-the hand-scores file and the FIX THESE files stayed as the previous import
+the hand-scores file and the FIX THESE file stayed as the previous import
 left them until the next scheduled one.
 
 After every import that writes, whatever the route, ONE step (_after_import)
-rewrites the hand-scores file the reaching pipeline reads and each cohort's
-FIX THESE file beside its sheet. It runs after the ledger lines are written
+rewrites the hand-scores file the reaching pipeline reads and the FIX THESE
+file beside the cohort sheets (all cohorts, one sheet). It runs after the ledger lines are written
 (both read the ledger) and never raises: a failure is reported in the result.
 
 One cohort's import is two steps on one workbook: the importer (the sheet's
@@ -91,6 +91,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import DEFAULT_LOG_PATH
 from . import cohort_sheets as _cs
+from .attention import FIX_THESE_FILE, failure_line
 from .config import ConfigError
 from .cohort_sheets import (
     CONFIG_PATH, available_cohorts, cohort_sheet_candidates, cohort_sheets_dir,
@@ -107,8 +108,8 @@ LEDGER = None
 # must never write into.
 WRITE_HAND_SCORES = True
 
-# Whether an import that wrote rewrites each cohort's FIX THESE file beside its
-# sheet (attention.write_all_fix_these). Off in the test suite for the same
+# Whether an import that wrote rewrites the FIX THESE file beside the cohort
+# sheets (attention.write_all_fix_these). Off in the test suite for the same
 # reason: the sheets folder is this machine's configuration.
 WRITE_FIX_THESE = True
 
@@ -911,7 +912,7 @@ def import_cohorts(cohorts: Optional[List[str]] = None, dry_run: bool = False,
 def _after_import(results: dict, sheets_dir=None, folder_ids=None,
                   full_run: bool = False) -> None:
     """The step every import route that wrote ends with: rewrite the
-    hand-scores file and each cohort's FIX THESE file, recording the outcome in
+    hand-scores file and the FIX THESE file, recording the outcome in
     ``results`` ("hand_scores" or "hand_scores_error", "fix_these"). Never
     raises. Call it AFTER the import's ledger lines are written: both files
     read the ledger. Not for a dry run (it writes).
@@ -921,7 +922,7 @@ def _after_import(results: dict, sheets_dir=None, folder_ids=None,
     files are how a person learns what in the sheet blocks the pipeline. Each
     would otherwise be rewritten only by the folder import, so after a button import
     or ``mousedb import --file`` the pipeline compared against the previous
-    scores and the FIX THESE files were up to a day behind.
+    scores and the FIX THESE file were up to a day behind.
 
     ``sheets_dir`` / ``folder_ids``: the folder this import listed and the
     cohorts it found there; ``full_run``: it imported every sheet in it. Only
@@ -931,10 +932,10 @@ def _after_import(results: dict, sheets_dir=None, folder_ids=None,
     every sheet that settles a cohort with no sheet (hand_scores_file:
     full_import_at). Routes that read no folder pass None, None, False.
 
-    The FIX THESE files are written only into the configured sheets folder,
-    for every cohort it holds -- never into the folder of a workbook named by
-    hand, which may be a copy anywhere. With no configured folder there is
-    nowhere to put them and nothing is written."""
+    The FIX THESE file is written only into the configured sheets folder,
+    with the lines of every cohort it holds -- never into the folder of a
+    workbook named by hand, which may be a copy anywhere. With no configured
+    folder there is nowhere to put it and nothing is written."""
     configured = sheets_dir is not None and _is_configured_folder(sheets_dir)
     if WRITE_HAND_SCORES:
         try:
@@ -1063,7 +1064,7 @@ def import_sheet_file(path, dry_run: bool = False, triggered_by: str = "manual",
     """Import ONE named workbook (``mousedb import --file``, and the cohort-setup
     tab's Import button) exactly as a cohort of the sheets folder is imported:
     same mutex, same animal records, same ledger line, same after-import step
-    (hand-scores file, FIX THESE files), same result shape as import_cohorts.
+    (hand-scores file, FIX THESE file), same result shape as import_cohorts.
     WHY: this route would otherwise call the importer directly, so nothing recorded
     it, it did not wait for the database lock, and a failure still exited 0.
     A file the folder route would never read is refused, not imported -- see
@@ -1374,10 +1375,10 @@ def print_import_result(r: dict, show_warnings: int = 3, log=print) -> bool:
         log(_ascii("[!] not read as a sheet: %s -- %s" % (f.get("file"), f.get("reason"))))
     for cid, what in sorted((r.get("fix_these") or {}).items()):
         if what.startswith("FAILED"):
-            log(_ascii("[!] %s's FIX THESE file not updated: %s" % (cid, what)))
+            log(_ascii(failure_line(cid, what)))
         elif what != "none":
-            log(_ascii("[!] %s: things to fix in the sheet -- see '!! %s - FIX THESE.xlsx' "
-                       "beside it (%s)" % (cid, cid, what)))
+            log(_ascii("[!] %s: things to fix in the sheet -- see '%s' beside it, "
+                       "Cohort column (%s)" % (cid, FIX_THESE_FILE, what)))
     if r.get("hand_scores_error"):
         log(_ascii("FAIL hand scores for the reaching pipeline NOT rewritten: %s"
                    % r["hand_scores_error"]))

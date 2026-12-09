@@ -5359,7 +5359,7 @@ class CohortSetupTab(QWidget):
         scheduled imports take, so neither can write while one of them does.
         Both end the way every sheet import ends (sheet_sync): the animal
         details are copied, the hand-scores file the reaching pipeline reads
-        and the FIX THESE files beside the sheets are rewritten, and ONE line
+        and the FIX THESE file beside the sheets are rewritten, and ONE line
         goes into the import ledger. Import is sheet_sync.import_sheet_file
         itself; Replace finishes through sheet_sync.after_gui_replace. WHY:
         both would otherwise stop after the importer, so the pipeline compared
@@ -5596,7 +5596,7 @@ class CohortSetupTab(QWidget):
         same route as ``mousedb import --file`` -- the importer under the
         cross-task lock, the animal details, ONE ledger line
         (triggered_by "gui_cohort_setup"), then the hand-scores file and the
-        FIX THESE files. A workbook the folder route would never read (a copy
+        FIX THESE file. A workbook the folder route would never read (a copy
         in an archive or snapshot folder, a "Copy of ...") is refused with the
         reason and what to do instead. The result is shown as the terminal
         prints it (sheet_sync.print_import_result), so the two never differ."""
@@ -5624,6 +5624,7 @@ class CohortSetupTab(QWidget):
     def _after_import_lines(after):
         """What the after-import step did, in the words the terminal uses."""
         from .. import sheet_sync
+        from ..attention import failure_line
         lines = []
         for c in after.get("cohorts") or []:
             for refusal in sheet_sync.sync_refused(c):
@@ -5641,7 +5642,7 @@ class CohortSetupTab(QWidget):
                          % (after["hand_scores"]["rows"], after["hand_scores"]["videos"]))
         for cid, what in sorted((after.get("fix_these") or {}).items()):
             if what.startswith("FAILED"):
-                lines.append("[!] %s's FIX THESE file not updated: %s" % (cid, what))
+                lines.append(failure_line(cid, what))
         return lines
 
     @staticmethod

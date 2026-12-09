@@ -44,8 +44,8 @@ Every run (with --apply) is recorded in the sheet-import ledger the
 Tracking Sheets tab reads, keyed by the cohort id (<cohort>). With --apply each
 cohort is imported under the cross-task database lock (waiting while another
 import holds it), and the run ends with the step every writing import ends
-with: the hand-scores file for the reaching pipeline and each cohort's FIX
-THESE file are rewritten (mousedb.sheet_sync._after_import) -- exactly as
+with: the hand-scores file for the reaching pipeline and the FIX THESE file
+are rewritten (mousedb.sheet_sync._after_import) -- exactly as
 `mousedb-sheets import --cohort <cohort>` does.
 """
 from __future__ import annotations
@@ -316,6 +316,7 @@ def main(argv=None) -> int:
         return 2
     letters = [c.upper() for c in args.cohort] if args.cohort else available_aspa_cohorts()
     from ..sheet_sync import _import_aspa_one, _after_import, import_succeeded, sync_refused, _ascii
+    from ..attention import failure_line
     ok = True
     entries = []
     for L in letters:
@@ -346,7 +347,7 @@ def main(argv=None) -> int:
         return 0 if ok else 1
     # The step every import that writes ends with (sheet_sync._after_import):
     # the hand-scores file the reaching pipeline compares each video with
-    # before filing it, and each cohort's FIX THESE file. WHY here too: this
+    # before filing it, and the FIX THESE file. WHY here too: this
     # route would otherwise skip it, so after correcting a letter cohort's scores the
     # pipeline went on comparing videos with the previous hand scores until
     # the next scheduled import. After the ledger lines (both files read the
@@ -355,7 +356,7 @@ def main(argv=None) -> int:
     _after_import(results, None, None, full_run=False)
     for cid, what in sorted((results.get("fix_these") or {}).items()):
         if what.startswith("FAILED"):
-            print(_ascii("[!] %s's FIX THESE file not updated: %s" % (cid, what)))
+            print(_ascii(failure_line(cid, what)))
     if results.get("hand_scores_error"):
         print(_ascii("FAIL hand scores for the reaching pipeline NOT rewritten: %s"
                      % results["hand_scores_error"]))

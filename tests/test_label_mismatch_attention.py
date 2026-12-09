@@ -51,10 +51,11 @@ def test_the_line_names_both_trays_and_both_fixes(tmp_path):
 
 def test_it_reaches_the_fix_these_file(tmp_path):
     [item] = attention.mousereach_items(_lists(tmp_path))
-    p = attention.write_fix_these("ABC_01", [item], tmp_path)
+    p = attention.write_fix_these({"ABC_01": [item]}, tmp_path)
     ws = openpyxl.load_workbook(p).active
-    assert ws["A5"].value.startswith("LABEL MISMATCH")
-    assert ws["B5"].value == "reaching pipeline"
+    assert ws["A5"].value == "ABC_01"
+    assert ws["B5"].value.startswith("LABEL MISMATCH")
+    assert ws["C5"].value == "reaching pipeline"
 
 
 def test_an_item_without_the_fields_keeps_the_pipelines_text(tmp_path):

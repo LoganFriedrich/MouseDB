@@ -1,5 +1,5 @@
 """What needs a person, gathered from every tool: shown in red on the Where Is
-My Data tab, and written per cohort into a FIX THESE file beside its sheet.
+My Data tab, and written into one FIX THESE file beside the cohort sheets.
 
 WHY
 ---
@@ -39,12 +39,23 @@ Frozen workbooks (the letter cohorts) are not listed: nobody corrects them.
 
 THE FIX THESE FILE
 ------------------
-After every import that writes, each cohort in the sheets folder with
-anything listed gets "!! <cohort> - FIX THESE.xlsx" beside its workbook: one
-line per thing to fix, what is wrong and what to do. A cohort with nothing
-listed has the file removed. It is the one file mousedb writes into the
-sheets folder besides a new cohort's blank sheet (cohort_sheets says why);
-its name can never be read as a sheet.
+After every import that writes, ONE workbook, "!! FIX THESE.xlsx", is written
+beside the cohort sheets: one sheet, one line per thing to fix, cohort by
+cohort (the Cohort column comes first, so a person filters it to their own
+cohort), what is wrong and what to do. It is rewritten whole each time, so a
+line whose problem is fixed is simply not written again; with nothing listed
+for any cohort the file is removed. It is the one file mousedb writes into the
+sheets folder besides a new cohort's blank sheet (cohort_sheets says why); its
+name can never be read as a sheet.
+
+WHY one file and not one per cohort: a person who looks after several cohorts
+had to open each cohort's file in turn and could not see what was open across
+the lab at once; one sheet with a filter on the cohort shows both.
+
+Earlier versions wrote "!! <cohort> - FIX THESE.xlsx", one per cohort. The
+writer removes those, by their exact name, for every cohort of the folder, once
+the new file is written (or found to be unneeded): a leftover per-cohort file
+would otherwise go on showing a state that is never updated again.
 """
 from __future__ import annotations
 
@@ -53,7 +64,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
-FIX_THESE_NAME = "!! %s - FIX THESE.xlsx"
+# The one workbook every import writes beside the cohort sheets.
+FIX_THESE_FILE = "!! FIX THESE.xlsx"
+# The per-cohort name earlier versions wrote; it is only ever removed now.
+OLD_FIX_THESE_NAME = "!! %s - FIX THESE.xlsx"
+# The sheet's columns, and the row they sit on (a title and a note come above).
+FIX_THESE_COLUMNS = ["Cohort", "What needs fixing", "Found by"]
+FIX_THESE_HEADER_ROW = 4
 
 
 def mousereach_items(pipeline_root: Optional[Path] = None) -> List[dict]:
@@ -200,12 +217,19 @@ def items() -> List[dict]:
     return out
 
 
-def write_fix_these(cohort_id: str, cohort_items: List[dict], sheets_dir: Path) -> Optional[Path]:
-    """Write (or, with nothing listed, remove) the cohort's FIX THESE file in
-    the sheets folder. Returns the path written, else None. Raises when it
-    cannot be written (e.g. open in Excel): the caller reports it."""
-    dest = Path(sheets_dir) / (FIX_THESE_NAME % cohort_id)
-    if not cohort_items:
+def write_fix_these(items_by_cohort: Dict[str, List[dict]], sheets_dir: Path) -> Optional[Path]:
+    """Write (or, with nothing listed, remove) the FIX THESE workbook in the
+    sheets folder. ``items_by_cohort``: {cohort id: its items}; the rows go
+    cohort by cohort in sorted order, each cohort's items in the order given.
+    Returns the path written, else None. Raises when it cannot be written (e.g.
+    open in Excel): the caller reports it.
+
+    One sheet. The header (Cohort, What needs fixing, Found by) is on row 4,
+    below a title and a note, and is frozen with them; an autofilter on the
+    header lets a person show one cohort."""
+    dest = Path(sheets_dir) / FIX_THESE_FILE
+    rows = [(cid, i) for cid in sorted(items_by_cohort) for i in items_by_cohort[cid]]
+    if not rows:
         if dest.exists():
             dest.unlink()
         return None
@@ -213,25 +237,34 @@ def write_fix_these(cohort_id: str, cohort_items: List[dict], sheets_dir: Path) 
     import tempfile
     import openpyxl
     from openpyxl.styles import Alignment, Font
+    n_cohorts = len({cid for cid, _ in rows})
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Fix these"
-    ws.append(["%s: %d thing(s) to fix" % (cohort_id, len(cohort_items))])
+    ws.append(["%d thing(s) to fix in %d cohort(s)" % (len(rows), n_cohorts)])
     ws["A1"].font = Font(bold=True, size=14, color="B71C1C")
-    ws.append(["Written by mousedb after the sheet import of %s. Fix each line in the "
-               "cohort's tracking sheet (or, where it says so, the video's name). This file "
-               "is rewritten after every import and disappears by itself once nothing is "
-               "left. Do not edit it -- it is not read." % datetime.now().strftime("%Y-%m-%d %H:%M")])
+    ws.append(["Written by mousedb after the sheet import of %s. Fix each line in its "
+               "cohort's tracking sheet (or, where it says so, the video's name). To see one "
+               "cohort, filter the Cohort column. This file is rewritten after every import "
+               "and disappears by itself once nothing is left. Do not edit it -- it is not "
+               "read." % datetime.now().strftime("%Y-%m-%d %H:%M")])
+    ws.merge_cells("A2:C2")
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.row_dimensions[2].height = 48        # a merged cell is not auto-fitted by Excel
     ws.append([])
-    ws.append(["What needs fixing", "Found by"])
-    for c in "AB":
-        ws["%s4" % c].font = Font(bold=True)
-    for i in cohort_items:
-        ws.append([i.get("says", ""), i.get("source", "")])
-    ws.column_dimensions["A"].width = 120
-    ws.column_dimensions["B"].width = 20
-    for row in ws.iter_rows(min_row=2):
-        row[0].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.append(FIX_THESE_COLUMNS)
+    for c in "ABC":
+        ws["%s%d" % (c, FIX_THESE_HEADER_ROW)].font = Font(bold=True)
+    for cid, i in rows:
+        ws.append([cid, i.get("says", ""), i.get("source", "")])
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 120
+    ws.column_dimensions["C"].width = 20
+    for row in ws.iter_rows(min_row=FIX_THESE_HEADER_ROW + 1):
+        for cell in row:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = "A%d" % (FIX_THESE_HEADER_ROW + 1)
+    ws.auto_filter.ref = "A%d:C%d" % (FIX_THESE_HEADER_ROW, ws.max_row)
     tmp = Path(tempfile.mkdtemp()) / dest.name
     wb.save(tmp)
     shutil.copyfile(tmp, dest)
@@ -239,16 +272,48 @@ def write_fix_these(cohort_id: str, cohort_items: List[dict], sheets_dir: Path) 
     return dest
 
 
-def write_all_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, str]:
-    """Write or remove each cohort's FIX THESE file. Returns {cohort: what
-    happened} -- 'written (N)', 'none', or 'FAILED: ...'."""
-    everything = items()
-    out = {}
+def remove_old_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, str]:
+    """Remove the per-cohort files earlier versions wrote ("!! <cohort> - FIX
+    THESE.xlsx"), by their exact names, for the given cohorts. Returns
+    {cohort: why} for each one that could not be removed (e.g. open in Excel);
+    never raises.
+
+    WHY: nothing rewrites them any more, so a leftover one would show a
+    problem list that is never updated again and never goes away. Only the
+    exact per-cohort name of a cohort in the folder is touched, never a
+    pattern."""
+    failed: Dict[str, str] = {}
     for cid in cohort_ids:
-        mine = [i for i in everything if i.get("cohort_id") == cid]
+        old = Path(sheets_dir) / (OLD_FIX_THESE_NAME % cid)
         try:
-            write_fix_these(cid, mine, sheets_dir)
-            out[cid] = "written (%d)" % len(mine) if mine else "none"
+            if old.exists():
+                old.unlink()
         except Exception as e:
-            out[cid] = "FAILED: %s: %s" % (type(e).__name__, e)
+            failed[cid] = "the old file '%s' could not be removed (%s: %s); remove it by hand" % (
+                old.name, type(e).__name__, e)
+    return failed
+
+
+def write_all_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, str]:
+    """Write or remove the FIX THESE workbook for the given cohorts, then
+    remove the old per-cohort files. Returns {cohort: what happened} --
+    'written (N)' (its N lines are in the file), 'none', or 'FAILED: ...'. A
+    failure to write the one file is reported once, under 'all cohorts', and the
+    old files are left in place then (people keep some list rather than none)."""
+    everything = items()
+    ids = sorted(cohort_ids)
+    mine = {cid: [i for i in everything if i.get("cohort_id") == cid] for cid in ids}
+    try:
+        write_fix_these({cid: its for cid, its in mine.items() if its}, sheets_dir)
+    except Exception as e:
+        return {"all cohorts": "FAILED: %s: %s" % (type(e).__name__, e)}
+    out = {cid: ("written (%d)" % len(its) if its else "none") for cid, its in mine.items()}
+    for cid, why in remove_old_fix_these(sheets_dir, ids).items():
+        out[cid] = "FAILED: " + why
     return out
+
+
+def failure_line(cohort_id: str, what: str) -> str:
+    """The console line for a cohort (or 'all cohorts') whose FIX THESE result
+    starts with FAILED. One wording for every route that prints it."""
+    return "[!] %s: the %s file was not brought up to date: %s" % (cohort_id, FIX_THESE_FILE, what)

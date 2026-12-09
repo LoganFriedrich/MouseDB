@@ -220,7 +220,7 @@ imports of that cohort's sheet wrote:
   (`<animal> is in the database but not in this cohort's sheet, and nothing
   is recorded for it ...`), `N animals not in the sheet and holding no data`
   on the cohort's line, and a line in the red attention box and the
-  cohort's FIX THESE file. This is what is left when an id was typed into
+  FIX THESE file. This is what is left when an id was typed into
   the sheet, imported, and later taken out again -- or of an animal an older
   version of the import created from `6_Ladder` rows alone. A `6_Ladder`
   row without step counts is a scheduled test, not a record of the animal,
@@ -250,7 +250,7 @@ imports of that cohort's sheet wrote:
   so where the sheet says something else, the import warns
   (`0a_Metadata: <animal>'s date of death is <date> in the database but
   <date> in the sheet ...`) and the line also goes into the red attention box
-  and the cohort's FIX THESE file. Decide which is right and correct the
+  and the FIX THESE file. Decide which is right and correct the
   sheet, or the animal in the GUI. A date of death later than today is a
   plan, and is not taken. Every fill is in the audit log.
 - When an import removes a session date, or adds one, the cohort's **phases
@@ -304,8 +304,8 @@ starts `NOT SYNCED <table>: ...`, printed under the cohort's line with
 broken (<cohorts>)`; the scheduled job ends with exit code 1, so the
 scheduler shows a failure; the Tracking Sheets tab shows the cohort as
 **NOT SYNCED** in red; and the line is listed in the red **Needs your
-attention** box of the MouseReach Video Processing Progress tab and in the cohort's FIX THESE
-file beside the sheet.
+attention** box of the MouseReach Video Processing Progress tab and in the FIX THESE
+file beside the sheets.
 
 What to do:
 
@@ -499,7 +499,7 @@ under the weekend date are moved to it, and a warning starting `REPAIRED`
 names the rows, for example: `REPAIRED PROJA_NN 3b_Manual_Tray: rows PROJA_NN_02 P1,
 PROJA_NN_03 P1 are dated 2025-10-25 (a Saturday, ...) but sit among rows dated
 2025-10-28, and are read as 2025-10-28.` It shows in the red panel and on the
-cohort's FIX THESE file until the sheet is fixed. **What you do:** type the
+FIX THESE file until the sheet is fixed. **What you do:** type the
 date into those cells (a typed date never moves). While several files match
 the cohort and none is pinned, the rows read are still read as the weekday,
 but stored scores are not moved: as for a year typo above, a tray the import
@@ -591,7 +591,7 @@ copy in an archive folder), import it the same way, refresh each animal's
 details (only after an import that saved -- see "When an import fails"),
 write one line per cohort into the import history, wait for the same lock,
 rewrite the hand-scores file for the reaching pipeline and the FIX THESE
-files (see "After every import"), and report a failure as a failure. Only the
+file (see "After every import"), and report a failure as a failure. Only the
 label in the history differs.
 
 **Import from Excel... (Cohort Setup)** also offers **Replace**, which deletes
@@ -853,19 +853,28 @@ They are shown in two places:
 - **MouseReach Video Processing Progress**: a red **Needs your attention (N)** box at the top,
   one line each (hidden when there is nothing). It is gathered again each
   time the tab refreshes.
-- **Beside the sheet**: after every import that writes (any route, Cohort
-  Setup's buttons included), each cohort with anything listed gets
-  `!! <cohort> - FIX THESE.xlsx` in the configured sheets folder, next to its
-  workbook, with one line per thing to fix. Every cohort of that folder is
-  brought up to date, whichever cohort was imported. They are written only
-  into the configured sheets folder -- never beside a workbook you imported
-  from somewhere else -- and not at all on a computer with no sheets folder
-  configured. It is rewritten after
-  every import and **removed by itself once nothing is left**. Do not edit
-  it; it is not read. The import's output names it (`[!] PROJA_05: things to fix
-  in the sheet -- see '!! PROJA_05 - FIX THESE.xlsx' ...`), and says so if the
-  file could not be written (for example because it was open in Excel at
-  the time).
+- **Beside the sheets**: after every import that writes (any route, Cohort
+  Setup's buttons included), one workbook, `!! FIX THESE.xlsx`, is written in
+  the configured sheets folder, next to the cohort workbooks. It has one sheet
+  and one line per thing to fix, under the headings **Cohort**, **What needs
+  fixing** and **Found by**, in cohort order. The headings (and the title and
+  note above them) stay in view when you scroll, and the headings have a
+  filter: open the arrow on **Cohort** and tick your cohort to see only its
+  lines. Every cohort of the folder is brought up to date, whichever cohort
+  was imported. The file is written only into the configured sheets folder
+  -- never beside a workbook you imported from somewhere else -- and not at
+  all on a computer with no sheets folder configured. It is rewritten whole
+  after every import, so a line whose problem you fixed is gone at the next
+  import, and the file is **removed by itself once no cohort has anything
+  left**. Do not edit it; it is not read. The import's output names it
+  (`[!] PROJA_05: things to fix in the sheet -- see '!! FIX THESE.xlsx'
+  beside it, Cohort column ...`), and says so if the file could not be
+  written (for example because it was open in Excel at the time).
+  Earlier versions wrote one file per cohort, `!! <cohort> - FIX THESE.xlsx`.
+  The first import with this version removes those files (each by its exact
+  name, for each cohort of the folder, after the new file is written); if
+  one is open in Excel at the time it is left and the import says so --
+  close it and the next import removes it.
 
 The letter (ASPA) workbooks are frozen, so nothing is listed for them.
 
@@ -1288,7 +1297,7 @@ animal on a day" covers exactly the new animals. No dates are filled in
 could not be pointed at the right row, the log box lists it (`[!] ...`) and
 the formula is left as it was in the template, never guessed.
 
-Apart from the `!! <cohort> - FIX THESE.xlsx` files every import writes and
+Apart from the `!! FIX THESE.xlsx` file every import writes and
 removes (see "Beside the sheet"), this button is the only thing in the mousedb
 window that writes into the sheets folder, and it only ever creates a NEW
 file. It never replaces a file
@@ -1438,7 +1447,7 @@ These wait for the database lock like every other import.
 `mousedb-import-aspa-scores --apply` (all letter cohorts, or `--cohort <letter>`)
 does exactly the same per cohort: it waits for the lock, imports, records the
 import, and then rewrites the hand-scores file the reaching pipeline compares
-videos with and each cohort's FIX THESE file, printing `OK   hand scores ...`
+videos with and the FIX THESE file, printing `OK   hand scores ...`
 (or `FAIL hand scores ... NOT rewritten`, exit code 1) as its last line.
 The command waits for the lock and rewrites those two files, so the pipeline does not compare videos with older hand scores until the next scheduled import. Without `--apply` it is a dry
 run: it reads, prints what it would import, and writes nothing.

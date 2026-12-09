@@ -110,7 +110,8 @@ class TestStrayFilesAreNotSheets:
         assert cs._sheet_cohort(name) is None
 
     @pytest.mark.parametrize("name", [
-        "!! CNT_05 - FIX THESE.xlsx",            # a per-cohort note a tool may write beside the sheets
+        "!! FIX THESE.xlsx",                     # the one note a tool writes beside the sheets
+        "!! CNT_05 - FIX THESE.xlsx",            # the per-cohort note an earlier version wrote
         "Summaries.xlsx",
         "OtherProject_01_Animal_Tracking.xlsx",   # another project's tracking sheet
     ])

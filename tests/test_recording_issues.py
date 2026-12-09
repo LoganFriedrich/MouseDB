@@ -100,8 +100,8 @@ def test_fix_these_file_says_recording_failed_and_acknowledging_stops_it(root, t
     sheets = tmp_path / "sheets"
     sheets.mkdir()
     attention.write_all_fix_these(sheets, ["PROJA_01"])
-    ws = openpyxl.load_workbook(sheets / "!! PROJA_01 - FIX THESE.xlsx").active
-    lines = [r[0] for r in ws.iter_rows(min_row=5, values_only=True)]
+    ws = openpyxl.load_workbook(sheets / "!! FIX THESE.xlsx").active
+    lines = [r[1] for r in ws.iter_rows(min_row=5, values_only=True)]
     assert any((x or "").startswith("recording failed: " + REC) for x in lines)
     # Acknowledged once, by the recording's name, with the missing-videos command.
     assert sorted(mv.acknowledge([REC], by="a person", reason="OBS crashed")) == KEYS

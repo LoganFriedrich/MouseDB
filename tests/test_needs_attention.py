@@ -3,8 +3,8 @@
 WHY: there needs to be a way to alert a human to an issue only a person
 can fix -- a date the import read as a typo, a failed import, a video whose hand-score check cannot run. (A session
 with no hand scores is not one: never scored, nothing to compare.) Shown in red on Where Is
-My Data, and written per cohort into "!! <cohort> - FIX THESE.xlsx" beside its
-sheet, where the sheet is fixed.
+My Data, and written into one "!! FIX THESE.xlsx" beside the sheets, where the
+sheets are fixed (tests/test_one_fix_these_file.py covers the file itself).
 """
 import json
 import os
@@ -46,15 +46,17 @@ def test_the_pipelines_lists_and_the_last_import_are_gathered(tmp_path, monkeypa
 
 def test_the_fix_these_file_is_written_and_removed_when_nothing_is_left(tmp_path):
     items = [{"cohort_id": "CNT_05", "source": "sheet import", "says": "REPAIRED ..."}]
-    p = attention.write_fix_these("CNT_05", items, tmp_path)
-    assert p.name == "!! CNT_05 - FIX THESE.xlsx"
+    p = attention.write_fix_these({"CNT_05": items}, tmp_path)
+    assert p.name == "!! FIX THESE.xlsx"
     ws = openpyxl.load_workbook(p).active
-    assert ws["A1"].value == "CNT_05: 1 thing(s) to fix"
-    assert ws["A5"].value == "REPAIRED ..."
+    assert ws["A1"].value == "1 thing(s) to fix in 1 cohort(s)"
+    assert [c.value for c in ws[4]] == ["Cohort", "What needs fixing", "Found by"]
+    assert [c.value for c in ws[5]] == ["CNT_05", "REPAIRED ...", "sheet import"]
     # never mistaken for the cohort's sheet
     from mousedb.cohort_sheets import _sheet_cohort
     assert _sheet_cohort(p.name) is None
-    assert attention.write_fix_these("CNT_05", [], tmp_path) is None
+    assert attention.write_fix_these({}, tmp_path) is None
+    assert attention.write_fix_these({"CNT_05": []}, tmp_path) is None
     assert not p.exists()
 
 

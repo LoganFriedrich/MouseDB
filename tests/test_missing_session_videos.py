@@ -103,8 +103,8 @@ def test_each_missing_recording_is_one_fix_these_line_saying_what_to_do(root, tm
     sheets = tmp_path / "sheets"
     sheets.mkdir()
     attention.write_all_fix_these(sheets, ["PROJA_01"])
-    ws = openpyxl.load_workbook(sheets / "!! PROJA_01 - FIX THESE.xlsx").active
-    lines = [r[0] for r in ws.iter_rows(min_row=5, values_only=True)]
+    ws = openpyxl.load_workbook(sheets / "!! FIX THESE.xlsx").active
+    lines = [r[1] for r in ws.iter_rows(min_row=5, values_only=True)]
     assert sum("no video" in (x or "") for x in lines) == 2
 
 
