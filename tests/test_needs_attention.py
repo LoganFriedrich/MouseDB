@@ -45,18 +45,18 @@ def test_the_pipelines_lists_and_the_last_import_are_gathered(tmp_path, monkeypa
 
 
 def test_the_fix_these_file_is_written_and_removed_when_nothing_is_left(tmp_path):
-    items = [{"cohort_id": "CNT_05", "source": "sheet import", "says": "REPAIRED ..."}]
-    p = attention.write_fix_these({"CNT_05": items}, tmp_path)
+    items = [{"cohort_id": "PROJA_05", "source": "sheet import", "says": "REPAIRED ..."}]
+    p = attention.write_fix_these({"PROJA_05": items}, tmp_path)
     assert p.name == "!! FIX THESE.xlsx"
     ws = openpyxl.load_workbook(p).active
     assert ws["A1"].value == "1 thing(s) to fix in 1 cohort(s)"
     assert [c.value for c in ws[4]] == ["Cohort", "What needs fixing", "Found by"]
-    assert [c.value for c in ws[5]] == ["CNT_05", "REPAIRED ...", "sheet import"]
+    assert [c.value for c in ws[5]] == ["PROJA_05", "REPAIRED ...", "sheet import"]
     # never mistaken for the cohort's sheet
     from mousedb.cohort_sheets import _sheet_cohort
     assert _sheet_cohort(p.name) is None
     assert attention.write_fix_these({}, tmp_path) is None
-    assert attention.write_fix_these({"CNT_05": []}, tmp_path) is None
+    assert attention.write_fix_these({"PROJA_05": []}, tmp_path) is None
     assert not p.exists()
 
 

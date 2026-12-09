@@ -167,14 +167,16 @@ def test_an_old_file_that_cannot_be_removed_is_reported_not_raised(sheets, found
     monkeypatch.setattr(Path, "unlink", locked)
     found["items"] = [_item("PROJA_01", "one"), _item("PROJA_02", "two")]
     out = attention.write_all_fix_these(sheets, ["PROJA_01", "PROJA_02"])
-    assert out["PROJA_02"] == "written (1)"
-    assert out["PROJA_01"].startswith("FAILED") and old.name in out["PROJA_01"]
+    assert out["PROJA_01"] == "written (1)" and out["PROJA_02"] == "written (1)"
+    assert out[old.name].startswith("FAILED") and "next import removes it" in out[old.name]
     assert [r[1] for r in _rows(sheets / NEW)] == ["one", "two"]   # the new file is there anyway
+    line = attention.failure_line(old.name, out[old.name])
+    assert "not brought up to date" not in line and "still there" in line and line.isascii()
 
 
 def test_the_console_line_names_the_one_file(sheets):
     line = attention.failure_line("all cohorts", "FAILED: PermissionError: x")
-    assert NEW in line and line.startswith("[!] all cohorts:")
+    assert NEW in line and line.startswith("[!] all cohorts:") and "not brought up to date" in line
     assert line.isascii()
 
 

@@ -873,8 +873,12 @@ They are shown in two places:
   Earlier versions wrote one file per cohort, `!! <cohort> - FIX THESE.xlsx`.
   The first import with this version removes those files (each by its exact
   name, for each cohort of the folder, after the new file is written); if
-  one is open in Excel at the time it is left and the import says so --
-  close it and the next import removes it.
+  one is open in Excel at the time it is left, and the import says so
+  (`[!] the old file '!! <cohort> - FIX THESE.xlsx' is still there ...`) --
+  close it and the next import removes it. A window of the mousedb program
+  opened before the update still runs the old code, so an import from it
+  writes the per-cohort files again until the window is closed and reopened;
+  the next import from the updated program removes them.
 
 The letter (ASPA) workbooks are frozen, so nothing is listed for them.
 
@@ -1298,7 +1302,7 @@ could not be pointed at the right row, the log box lists it (`[!] ...`) and
 the formula is left as it was in the template, never guessed.
 
 Apart from the `!! FIX THESE.xlsx` file every import writes and
-removes (see "Beside the sheet"), this button is the only thing in the mousedb
+removes (see "Beside the sheets"), this button is the only thing in the mousedb
 window that writes into the sheets folder, and it only ever creates a NEW
 file. It never replaces a file
 and never closes anything:

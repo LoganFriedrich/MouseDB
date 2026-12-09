@@ -111,7 +111,7 @@ class TestStrayFilesAreNotSheets:
 
     @pytest.mark.parametrize("name", [
         "!! FIX THESE.xlsx",                     # the one note a tool writes beside the sheets
-        "!! CNT_05 - FIX THESE.xlsx",            # the per-cohort note an earlier version wrote
+        "!! PROJA_05 - FIX THESE.xlsx",          # the per-cohort note an earlier version wrote
         "Summaries.xlsx",
         "OtherProject_01_Animal_Tracking.xlsx",   # another project's tracking sheet
     ])

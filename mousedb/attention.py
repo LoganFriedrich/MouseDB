@@ -275,8 +275,8 @@ def write_fix_these(items_by_cohort: Dict[str, List[dict]], sheets_dir: Path) ->
 def remove_old_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, str]:
     """Remove the per-cohort files earlier versions wrote ("!! <cohort> - FIX
     THESE.xlsx"), by their exact names, for the given cohorts. Returns
-    {cohort: why} for each one that could not be removed (e.g. open in Excel);
-    never raises.
+    {the old file's name: why} for each one that could not be removed (e.g.
+    open in Excel); never raises.
 
     WHY: nothing rewrites them any more, so a leftover one would show a
     problem list that is never updated again and never goes away. Only the
@@ -289,17 +289,19 @@ def remove_old_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, s
             if old.exists():
                 old.unlink()
         except Exception as e:
-            failed[cid] = "the old file '%s' could not be removed (%s: %s); remove it by hand" % (
-                old.name, type(e).__name__, e)
+            failed[old.name] = "%s: %s -- close it; the next import removes it" % (
+                type(e).__name__, e)
     return failed
 
 
 def write_all_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, str]:
     """Write or remove the FIX THESE workbook for the given cohorts, then
     remove the old per-cohort files. Returns {cohort: what happened} --
-    'written (N)' (its N lines are in the file), 'none', or 'FAILED: ...'. A
-    failure to write the one file is reported once, under 'all cohorts', and the
-    old files are left in place then (people keep some list rather than none)."""
+    'written (N)' (its N lines are in the file) or 'none' -- and, for an old
+    file that could not be removed, {its file name: 'FAILED: ...'}. A failure
+    to write the one file is reported once, as {'all cohorts': 'FAILED: ...'},
+    and the old files are left in place then (people keep some list rather than
+    none)."""
     everything = items()
     ids = sorted(cohort_ids)
     mine = {cid: [i for i in everything if i.get("cohort_id") == cid] for cid in ids}
@@ -308,12 +310,17 @@ def write_all_fix_these(sheets_dir: Path, cohort_ids: List[str]) -> Dict[str, st
     except Exception as e:
         return {"all cohorts": "FAILED: %s: %s" % (type(e).__name__, e)}
     out = {cid: ("written (%d)" % len(its) if its else "none") for cid, its in mine.items()}
-    for cid, why in remove_old_fix_these(sheets_dir, ids).items():
-        out[cid] = "FAILED: " + why
+    for name, why in remove_old_fix_these(sheets_dir, ids).items():
+        out[name] = "FAILED: " + why
     return out
 
 
-def failure_line(cohort_id: str, what: str) -> str:
-    """The console line for a cohort (or 'all cohorts') whose FIX THESE result
-    starts with FAILED. One wording for every route that prints it."""
-    return "[!] %s: the %s file was not brought up to date: %s" % (cohort_id, FIX_THESE_FILE, what)
+def failure_line(key: str, what: str) -> str:
+    """The console line for a FIX THESE result that starts with FAILED: the
+    one file could not be written (key 'all cohorts'), or an old per-cohort file
+    could not be removed (key: its file name; the new file was written). One
+    wording for every route that prints it."""
+    if key.startswith("!! "):
+        return "[!] the old file '%s' is still there and no longer updated: %s" % (
+            key, what[len("FAILED: "):] if what.startswith("FAILED: ") else what)
+    return "[!] %s: the %s file was not brought up to date: %s" % (key, FIX_THESE_FILE, what)
