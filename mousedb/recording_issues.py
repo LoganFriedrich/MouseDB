@@ -29,7 +29,7 @@ WHERE IT GOES
   day) carries ``Recording_Status`` and ``Recording_Issue_Reason``. The census
   is taken after that night's exports are written, so a recording flagged
   today shows in the export files after the NEXT night's refresh.
-* The MouseReach Video Processing Progress tab and the cohort's FIX THESE file: one line per
+* The MouseReach Video Processing Progress tab and the FIX THESE file: one line per
   failed recording, "recording failed: <recording>, <reason>"
   (missing_videos.items).
 * The list of hand-scored sessions without a video (missing_videos.py): such

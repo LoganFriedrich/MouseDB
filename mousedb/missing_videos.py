@@ -50,15 +50,15 @@ WHICH SESSIONS ARE JUDGED
   a recording PC or a backup drive. A gap a person has looked into and
   cannot close (the recording is gone, or was never made) is ACKNOWLEDGED
   once (see below) and from then on is no longer shown in red or written into
-  the cohort's FIX THESE file. It stays in the list file, marked
+  the FIX THESE file. It stays in the list file, marked
   acknowledged, so nothing is hidden.
 
 WHAT HAPPENS TO A MISSING SESSION
 ---------------------------------
 * The MouseReach Video Processing Progress tab shows one red line per cohort.
-* The cohort's "!! <cohort> - FIX THESE.xlsx" file (attention.py) gets one
-  line per missing recording (day + tray), naming its animals and saying
-  what to do.
+* The "!! FIX THESE.xlsx" file (attention.py) gets one line per missing
+  recording (day + tray) under the cohort's name, naming its animals and
+  saying what to do.
 * <mousedb_root>/exports/Behavior/Sessions_Without_Video/missing_session_videos.csv lists
   every missing session, one row each, acknowledged ones included. Written
   only by mousedb: after every sheet import, after the nightly census is
@@ -75,7 +75,7 @@ see recording_issues.py), the census says so. Such a session is listed with
 status "recording_failed", never "missing": there is no video to look for.
 It is judged at once (no grace period: the failure is known), whether or not
 the trays were scored by hand, and only for cohorts with a live sheet. The
-MouseReach Video Processing Progress tab and the cohort's FIX THESE file get one line per failed
+MouseReach Video Processing Progress tab and the FIX THESE file get one line per failed
 recording: "recording failed: <recording>, <reason>". Nothing can be fixed;
 the line is there so a person knows, and it is acknowledged once like a gap
 (a recording's file name is a selector too).
@@ -454,7 +454,7 @@ def check(cohort_ids: Optional[Iterable[str]] = None, mousedb_root: Optional[Pat
 
 def items(cohort_ids: Optional[List[str]] = None) -> List[dict]:
     """One attention item per missing recording (unacknowledged), for the
-    FIX THESE files and the tab (attention.items). An input that cannot be
+    FIX THESE file and the tab (attention.items). An input that cannot be
     read is one item without a cohort, never silence."""
     try:
         res = check(cohort_ids)
@@ -472,7 +472,7 @@ def items(cohort_ids: Optional[List[str]] = None) -> List[dict]:
 
 def fold_for_tab(found: List[dict]) -> List[dict]:
     """The tab's list: every missing-video item of a cohort folded into ONE red
-    line for that cohort (the per-recording lines are in its FIX THESE file and
+    line for that cohort (the per-recording lines are in the FIX THESE file and
     the list file); every other item as it is."""
     per: "OrderedDict[str, list]" = OrderedDict()
     out = []
@@ -481,6 +481,7 @@ def fold_for_tab(found: List[dict]) -> List[dict]:
             per.setdefault(i["cohort_id"], []).append(i)
         else:
             out.append(i)
+    from .attention import FIX_THESE_FILE
     folded = []
     for cid, its in per.items():
         n = sum(int(i.get("sessions") or 0) for i in its)
@@ -488,9 +489,9 @@ def fold_for_tab(found: List[dict]) -> List[dict]:
         span = days[0] if len(days) == 1 else "%s to %s" % (days[0], days[-1])
         folded.append({"cohort_id": cid, "source": SOURCE, "kind": KIND, "says": (
             "%s: %d hand-scored session(s) in %d recording(s) (%s) have no video anywhere "
-            "in the reaching pipeline. Each recording, and what to do, is listed in "
-            "'!! %s - FIX THESE.xlsx' beside the sheet and in %s"
-            % (cid, n, len(its), span, cid, csv_shown()))})
+            "in the reaching pipeline. Each recording, and what to do, is listed under "
+            "%s in '%s' beside the sheet and in %s"
+            % (cid, n, len(its), span, cid, FIX_THESE_FILE, csv_shown()))})
     return folded + out
 
 

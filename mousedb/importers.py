@@ -1925,7 +1925,7 @@ class ExcelImporter:
         real. Only a person can tell an animal that never existed from one
         whose data has not arrived yet, so it is put in front of one: a
         warning, sheet_sync.subjects.not_in_sheet, and through the import
-        ledger the red attention box and the cohort's FIX THESE file.
+        ledger the red attention box and the FIX THESE file.
 
         Not judged when the read cannot be trusted to name every animal: a
         workbook that may not be the cohort's sheet (sync_blocked), a tab that

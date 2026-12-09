@@ -1966,7 +1966,7 @@ def main():
     # added to this subcommand. WHY not pass the rest on as a block
     # (argparse.REMAINDER): argparse refuses a block that starts with an
     # option, so every option failed "unrecognized arguments" -- including the
-    # --acknowledge line the FIX THESE files tell people to run.
+    # --acknowledge line the FIX THESE file tells people to run.
     from .missing_videos import DESCRIPTION as _mv_desc, build_parser as _mv_parser
     mv_parser = subparsers.add_parser('missing-videos', description=_mv_desc,
         help='Hand-scored sessions with no video anywhere in the reaching pipeline '

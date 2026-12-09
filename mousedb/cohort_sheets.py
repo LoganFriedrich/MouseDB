@@ -88,11 +88,12 @@ precisely so that a tool which might open a workbook for writing gets a copy in
 its own working directory instead.
 
 Two things in mousedb are BUILT to write into the folder. The first is the
-FIX THESE file: after every import that writes, each cohort with something a
+FIX THESE file: after every import that writes, every cohort with something a
 person must fix in its sheet (attention.py: a date read as a typo, a failed
 import, a video the reaching pipeline cannot check against the hand scores) gets
-"!! <cohort> - FIX THESE.xlsx" beside its workbook, and a cohort with nothing
-left has it removed. WHY there: that folder is where the sheet is opened and
+its lines in the one workbook "!! FIX THESE.xlsx" beside the sheets (a Cohort
+column to filter on), and with nothing left for any cohort the file is removed.
+WHY there: that folder is where the sheet is opened and
 fixed. It never touches the sheet, and its name can never be read as one
 (a sheet name must START with a project's pattern, and "!! " starts none). The
 second is the Tracking

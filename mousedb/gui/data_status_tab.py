@@ -72,9 +72,9 @@ only a person can fix, gathered from every tool --
   file and in exports/Behavior/Sessions_Without_Video/). A gap nobody can close is
   acknowledged once: mousedb missing-videos --acknowledge ... (see
   docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md, "Sessions scored by hand that have no video").
-Each cohort's list is also written beside its sheet, in
-"!! <cohort> - FIX THESE.xlsx" (rewritten after every import, removed when
-nothing is left).
+The lists of all cohorts are also written beside the sheets, in one
+"!! FIX THESE.xlsx" with a Cohort column to filter on (rewritten after every
+import, removed when nothing is left).
 
 PROGRESS AGAINST THE TRACKING SHEETS (the line above the table): every
 session scored by hand in a tracking sheet (one animal, one tray, one day)
@@ -633,8 +633,9 @@ class DataStatusTab(QWidget):
 
     def _show_attention(self, found):
         # A cohort's missing videos are one line here, not one per recording
-        # (those are in its FIX THESE file): a finished cohort's gaps would
+        # (those are in the FIX THESE file): a finished cohort's gaps would
         # otherwise push every other item out of the panel.
+        from ..attention import FIX_THESE_FILE
         from ..missing_videos import fold_for_tab
         found = fold_for_tab(found)
         if not found:
@@ -643,9 +644,9 @@ class DataStatusTab(QWidget):
         lines = ["<b>Needs your attention (%d)</b>" % len(found)]
         lines += ["&bull; %s" % i.get("says", "") for i in found[:self.ATTENTION_SHOWN]]
         if len(found) > self.ATTENTION_SHOWN:
-            lines.append("... and %d more -- each cohort's are listed in the "
-                         "'!! &lt;cohort&gt; - FIX THESE.xlsx' file beside its sheet"
-                         % (len(found) - self.ATTENTION_SHOWN))
+            lines.append("... and %d more -- all of them are listed in the "
+                         "'%s' file beside the sheets (filter its Cohort column)"
+                         % (len(found) - self.ATTENTION_SHOWN, FIX_THESE_FILE))
         self.attention_label.setText("<br>".join(lines))
         self.attention_label.show()
 

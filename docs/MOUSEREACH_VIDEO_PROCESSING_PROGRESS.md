@@ -1006,7 +1006,7 @@ Every session scored in a sheet is in exactly one of these:
 |---|---|---|
 | **filed** | the video was analyzed, passed every check, and is in the Analyzed folder | nothing -- it is done |
 | **in processing** | the video is on the server and moving: waiting to be cut, being posed, in the analysis steps, or analyzed and waiting for the sheet's next import so it can be compared with its hand scores | nothing -- the machines are on it |
-| **held for review** | waiting for a person: in the triage or deep-review queue (a quality check that could not run also holds a video in deep review), set aside as unprocessable (quarantine), or held by the pipeline outside the queues for something only a person can fix -- a **label mismatch** (the video's results match another tray's hand scores, so the sheet or the video's name has the trays swapped) or hand scores the pipeline could not find or compare | work the review queues in MouseReach; for a label mismatch or a hand-score hold, read the line in the cohort's FIX THESE file |
+| **held for review** | waiting for a person: in the triage or deep-review queue (a quality check that could not run also holds a video in deep review), set aside as unprocessable (quarantine), or held by the pipeline outside the queues for something only a person can fix -- a **label mismatch** (the video's results match another tray's hand scores, so the sheet or the video's name has the trays swapped) or hand scores the pipeline could not find or compare | work the review queues in MouseReach; for a label mismatch or a hand-score hold, read the cohort's line in the FIX THESE file |
 | **recording failed** | the recording itself failed (empty, a fraction of a second long, unreadable) and was set aside; there will never be a video | nothing can be fixed; see "A recording that failed" below |
 | **NOT ON THE SERVER YET** | scored in the sheet, but no video of it is anywhere in the reaching pipeline | look on the recording PC (see "Sessions scored by hand that have no video" below) |
 
@@ -2046,7 +2046,7 @@ holds such a video. It is NOT sent to a review queue: nobody answering pellets
 there could settle which tray it is.
 
 **Where you see it.** In red on the MouseReach Video Processing Progress tab, and as a line in the
-cohort's "!! <cohort> - FIX THESE.xlsx" file beside its sheet. The line names the
+cohort's lines in the "!! FIX THESE.xlsx" file beside the sheets. The line names the
 video, both trays, how well the results matched each, and -- when the other tray's
 video is analyzed too -- whether that one matches back (which is what a swap
 looks like). mousedb writes this line itself from the pipeline's list
@@ -2095,7 +2095,7 @@ a review queue or quarantine, or a filed one in Analyzed.
 
     PROJA_03: 256 hand-scored session(s) in 24 recording(s) (<first day> to <last day>) have no video anywhere in the reaching pipeline. ...
 
-and, in that cohort's `!! <cohort> - FIX THESE.xlsx` beside its sheet, one
+and, under that cohort's name in `!! FIX THESE.xlsx` beside the sheets, one
 line per missing recording (day + tray), naming its animals and saying what
 to do: look in the recording PC's OBS folder for that day's recording (named
 like `<YYYYMMDD>_<animal>,<animal>,..._<tray>.mkv` once a person has named it,
@@ -2220,7 +2220,7 @@ anything is written):
   database now** or **Refresh pipeline view**). Its red line goes; a missing session
   is then counted as "acknowledged as lost" (still not done), and a failed
   recording's sessions stay counted as recording failed.
-- **`!! <cohort> - FIX THESE.xlsx`**: at the next sheet import that writes
+- **`!! FIX THESE.xlsx`**: at the next sheet import that writes
   (the nightly one, **Import all sheets** / **Import selected**, or
   **Update the database now**); the file is removed when nothing else is in it.
 - **`missing_session_videos.csv`**: at its next rewrite (a sheet import, the
@@ -2257,8 +2257,8 @@ stay in `manual_scores.csv` and in the session files like any other.
 
 **What you see.**
 
-- On the MouseReach Video Processing Progress tab, in red, and in the cohort's
-  `!! <cohort> - FIX THESE.xlsx`: one line per failed recording,
+- On the MouseReach Video Processing Progress tab, in red, and under the
+  cohort's name in `!! FIX THESE.xlsx`: one line per failed recording,
 
       recording failed: <recording file name>, <reason>. Its sessions (...) will never have a video to analyze; ...
 
@@ -2556,8 +2556,8 @@ value, in the import's output, in the import history
 unreadable, or holding far fewer rows than the database has from it --
 removes and changes nothing. You see it as **NOT SYNCED** in red in the
 Sheet column, as a line in the red **Needs your attention** box
-(`NOT SYNCED <table>: ...`), and in the cohort's FIX THESE file beside its
-sheet. Check the sheet: put a renamed tab or cut rows back and the next
+(`NOT SYNCED <table>: ...`), and under the cohort's name in the FIX THESE
+file beside the sheets. Check the sheet: put a renamed tab or cut rows back and the next
 import syncs. If the sheet really did lose those rows on purpose, see
 docs/TRACKING_SHEETS.md, "The sheet wins", for how to let that one cohort's
 import go ahead.
