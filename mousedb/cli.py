@@ -135,45 +135,108 @@ def cmd_cohort_sheets(args):
         print(f"  saved to {cfg} (local to this machine, never committed)")
         return
 
+    machine = getattr(args, 'machine', False)
+
+    def save(folder):
+        """Record the folder (this person's file, or the computer-wide one);
+        returns the file written, exits 1 with the reason when it cannot."""
+        from .sheet_sync import _ascii, record_sheets_folder
+        from .config import ConfigError
+        try:
+            return record_sheets_folder(folder, machine=machine)
+        except ConfigError as e:
+            print(_ascii(f"[FAIL] {e}"))
+        except PermissionError as e:
+            # The machine file's folder may be writable only by an administrator.
+            print(_ascii(f"[FAIL] could not write the computer-wide settings file: {e}\n"
+                         "  Run this from an administrator PowerShell, or leave out "
+                         "--machine to set it for yourself only."))
+        sys.exit(1)
+
+    def saved_where(cfg):
+        return (f"saved to {cfg} (for every login on this computer, never committed)"
+                if machine else f"saved to {cfg} (local to this machine, never committed)")
+
+    if getattr(args, 'root', None) and not args.discover:
+        print("--root goes with --discover: it says where to look.")
+        sys.exit(2)
+    if (getattr(args, 'save', False)) and not args.discover:
+        print("--save goes with --discover; to record a folder, use --set PATH.")
+        sys.exit(2)
+
     if args.set:
-        from .sheet_sync import snapshot_folder_of, _ascii
-        # Recorded as an ABSOLUTE path. WHY: a folder typed relative to where
-        # this was run was saved as typed, and every later run from anywhere
-        # else (the scheduled job, the GUI) found no such folder and said "not
-        # configured". abspath, not resolve(): a mapped drive letter is kept.
-        target = Path(os.path.abspath(args.set))
-        if not target.is_dir():
-            print(_ascii(f"Not a directory: {target}"))
+        from .sheet_sync import (_ascii, resolve_sheets_folder, print_folder_choices,
+                                 machine_setting_is_hidden)
+        # PATH may be the sheets' own folder or a folder above it: one folder
+        # below that holds sheets is used, several make a pick list (nothing is
+        # saved until one is named). Judged and recorded as an ABSOLUTE path.
+        # WHY: a folder typed relative to where this was run was saved as typed,
+        # and every later run from anywhere else (the scheduled job, the GUI)
+        # found no such folder and said "not configured". abspath, not
+        # resolve(): a mapped drive letter is kept.
+        typed = Path(os.path.abspath(args.set))
+        target, choices, why = resolve_sheets_folder(typed)
+        if choices:
+            print(_ascii(f"{why}; nothing was saved"))
+            print_folder_choices(
+                choices, 'mousedb cohort-sheets --set "<folder>"' + (" --machine" if machine else ""))
+            sys.exit(1)
+        if why:
+            from .sheet_sync import snapshot_folder_of
+            if not typed.is_dir():
+                print(_ascii(f"Not a directory: {typed}"))
+            elif snapshot_folder_of(typed):
+                print(_ascii(f"REFUSING: {typed} looks like a snapshot folder, not the"))
+                print("live sheets. Snapshots go stale -- point at the working copy.")
+            else:
+                from .sheet_projects import describe
+                print(_ascii(f"No cohort tracking sheets in {typed} or any folder below it"))
+                print(_ascii("Expected files named by a project's sheet name -- %s" % describe()))
             sys.exit(1)
         found = available_cohorts(target)
-        if not found:
-            from .sheet_projects import describe
-            print(_ascii(f"No cohort tracking sheets in {target}"))
-            print(_ascii("Expected files named by a project's sheet name -- %s" % describe()))
-            sys.exit(1)
-        if snapshot_folder_of(target):
-            print(_ascii(f"REFUSING: {target} looks like a snapshot folder, not the"))
-            print("live sheets. Snapshots go stale -- point at the working copy.")
-            sys.exit(1)
-        cfg = set_cohort_sheets_dir(target)
+        cfg = save(target)
+        if target != typed:
+            print(_ascii(f"Found the sheets in {target} (below {typed})"))
         print(_ascii(f"Cohort sheets: {target}"))
         print(f"  cohorts with a sheet: {', '.join(found)}")
-        print(_ascii(f"  saved to {cfg} (local to this machine, never committed)"))
+        print(_ascii(f"  {saved_where(cfg)}"))
+        if machine:
+            hidden = machine_setting_is_hidden(target)
+            if hidden:
+                print(_ascii(f"  {hidden}"))
         return
 
     if args.discover:
-        print("Looking for cohort tracking sheets...")
-        hits = discover()
+        # Reports only. It records a folder only when --save is given, and then
+        # only when exactly one folder holds sheets: with several, a person picks.
+        from .cohort_sheets import sheet_folders_in, describe_sheet_folder
+        from .sheet_sync import _ascii
+        root = getattr(args, 'root', None)
+        print("Looking for cohort tracking sheets%s..." % (
+            _ascii(f" below {root}") if root else ""))
+        if root and not Path(root).is_dir():
+            print(_ascii(f"Not a directory: {root}"))
+            sys.exit(1)
+        hits = sheet_folders_in([os.path.abspath(root)] if root else None)
         if not hits:
             print("Found none. Say where they are:")
             print('    mousedb cohort-sheets --set "<path>"')
             sys.exit(1)
-        for i, d in enumerate(hits, 1):
-            print(f"  [{i}] {d}")
-            print(f"      cohorts: {', '.join(available_cohorts(d)) or '(none)'}")
-        if len(hits) == 1:
-            cfg = set_cohort_sheets_dir(hits[0])
-            print(f"\nSaved to {cfg}")
+        for i, f in enumerate(hits, 1):
+            print(_ascii(f"  [{i}] {describe_sheet_folder(f)}"))
+            print(_ascii(f"      cohorts: {', '.join(f.cohorts) or '(none)'}"))
+        if getattr(args, 'save', False):
+            if len(hits) == 1:
+                cfg = save(hits[0].path)
+                print(_ascii(f"\nSaved {hits[0].path}: {saved_where(cfg)}"))
+            else:
+                print("\nMore than one, so nothing was saved. Pick one with:")
+                print('    mousedb cohort-sheets --set "<path>"' + (" --machine" if machine else ""))
+                sys.exit(1)
+        elif len(hits) == 1:
+            print("\nNothing was saved. To use it:")
+            print('    mousedb cohort-sheets --set "%s"%s' % (
+                hits[0].path, " --machine" if machine else ""))
         else:
             print("\nMore than one. Pick with:")
             print('    mousedb cohort-sheets --set "<path>"')
@@ -1875,11 +1938,23 @@ def main():
         'cohort-sheets',
         help="Show/set where this machine's cohort tracking sheets are")
     sheets_parser.add_argument('--set', metavar='PATH',
-                               help='Record the folder holding the CNT cohort sheets')
+                               help='Record the folder holding the cohort sheets. PATH may '
+                                    'also be a folder above it: it is searched below, one '
+                                    'folder with sheets is used, several are listed to pick from')
     sheets_parser.add_argument('--set-aspa', metavar='PATH', dest='set_aspa',
                                help='Record the folder holding the ASPA animal sheets')
     sheets_parser.add_argument('--discover', action='store_true',
-                               help='Look for it on this machine')
+                               help='Look for the sheets on this machine and report; '
+                                    'records nothing unless --save is given')
+    sheets_parser.add_argument('--root', metavar='PATH',
+                               help='With --discover: look only below this folder')
+    sheets_parser.add_argument('--save', action='store_true',
+                               help='With --discover: record the folder found, when exactly '
+                                    'one folder holds sheets')
+    sheets_parser.add_argument('--machine', action='store_true',
+                               help='With --set or --discover --save: record it for every '
+                                    'login on this computer, not only yours (may need an '
+                                    'administrator PowerShell)')
     sheets_parser.add_argument('--cohort', help='Also show one cohort\'s sheet')
     sheets_parser.set_defaults(func=cmd_cohort_sheets)
 

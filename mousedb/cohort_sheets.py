@@ -137,8 +137,9 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
 CONFIG_PATH = Path.home() / ".mousedb" / "config.json"
 ENV_VAR = "MOUSEDB_COHORT_SHEETS"
@@ -207,6 +208,20 @@ def _sheet_cohort(name: str) -> Optional[str]:
 # Never read a tracking sheet from a folder like these. A snapshot that looks
 # like a source is worse than no copy at all -- see the module docstring.
 _NOT_A_SOURCE = ("_archive", "old_cohort_scripts", "generated", "archive", "backup")
+
+# Words that make a folder a dump rather than a source, wherever they sit in
+# its name ("... trash", "Recycle.Bin", "trash_2024"). A word, not a substring,
+# so a folder that merely contains the letters is still searched.
+_NOT_A_SOURCE_WORDS = ("trash", "recycle", "recycled", "recyclebin")
+
+
+def _is_not_a_source(name: str) -> bool:
+    """True for a folder NAME that is a snapshot, archive, backup or trash."""
+    low = name.lower()
+    if low in _NOT_A_SOURCE:
+        return True
+    return any(w in _NOT_A_SOURCE_WORDS for w in re.split(r"[^a-z0-9]+", low) if w)
+
 
 # How deep to look under a search root when discovering. The sheets sit a few
 # folders down in a synced drive; this is not a whole-disk crawl.
@@ -382,28 +397,76 @@ def _search_roots() -> List[Path]:
     return out
 
 
-def discover(extra_roots=()) -> List[Path]:
-    """Directories on this machine that hold cohort tracking sheets.
-
-    Bounded-depth walk of the search roots. Snapshot folders are excluded.
-    """
-    found: List[Path] = []
-    roots = [Path(r) for r in extra_roots] + _search_roots()
+def _walk_sheet_folders(roots):
+    """Yield ``(folder, [sheet file names])`` for every folder at or below the
+    roots that holds a tracking sheet. The ONE bounded walk behind discover
+    and sheet_folders_below: snapshot, archive, backup and trash folders and
+    hidden ones are not entered, and it goes at most _DISCOVER_MAX_DEPTH
+    folders down from each root."""
+    seen = set()
     for root in roots:
+        root = Path(root)
         base_depth = len(root.parts)
         for dirpath, dirnames, filenames in os.walk(root):
             d = Path(dirpath)
             if len(d.parts) - base_depth >= _DISCOVER_MAX_DEPTH:
                 dirnames[:] = []
                 continue
-            # do not descend into snapshot folders, or hidden ones
             dirnames[:] = [n for n in dirnames
-                           if not n.startswith(".")
-                           and n.lower() not in _NOT_A_SOURCE]
-            if any(_sheet_cohort(n) for n in filenames):
-                if d not in found:
-                    found.append(d)
-    return found
+                           if not n.startswith(".") and not _is_not_a_source(n)]
+            sheets = [n for n in filenames if _sheet_cohort(n)]
+            if sheets and str(d).lower() not in seen:
+                seen.add(str(d).lower())
+                yield d, sheets
+
+
+def discover(extra_roots=()) -> List[Path]:
+    """Directories on this machine that hold cohort tracking sheets.
+
+    Bounded-depth walk of the search roots (those given, then the generic
+    places a synced folder tends to live). Snapshot and trash folders are
+    excluded.
+    """
+    roots = [Path(r) for r in extra_roots] + _search_roots()
+    return [d for d, _ in _walk_sheet_folders(roots)]
+
+
+class SheetFolder(NamedTuple):
+    """One folder that holds tracking sheets, as shown in a pick list."""
+    path: Path
+    cohorts: List[str]       # cohort ids with a sheet here, sorted
+    newest: Optional[float]  # modification time of the most recently edited sheet
+
+
+def sheet_folders_below(root) -> List[SheetFolder]:
+    """Every folder at or below ``root`` that holds tracking sheets, the one
+    edited most recently first. Same walk, same exclusions as discover."""
+    return sheet_folders_in([root])
+
+
+def sheet_folders_in(roots=None) -> List[SheetFolder]:
+    """sheet_folders_below for several roots; None means the generic places a
+    synced folder tends to live on this machine (the ones discover searches)."""
+    out = []
+    for d, names in _walk_sheet_folders(_search_roots() if roots is None else roots):
+        cohorts = sorted({_sheet_cohort(n) for n in names})
+        mtimes = []
+        for n in names:
+            try:
+                mtimes.append((d / n).stat().st_mtime)
+            except OSError:
+                pass
+        out.append(SheetFolder(d, cohorts, max(mtimes) if mtimes else None))
+    return sorted(out, key=lambda f: f.newest or 0.0, reverse=True)
+
+
+def describe_sheet_folder(f: SheetFolder) -> str:
+    """One line for a pick list: the folder, how many cohorts it holds a sheet
+    for, and when the newest of them was last edited. ASCII only."""
+    when = ("never" if f.newest is None else
+            datetime.fromtimestamp(f.newest).strftime("%Y-%m-%d %H:%M"))
+    n = len(f.cohorts)
+    return _ascii("%s  (%d cohort%s, newest edit %s)" % (f.path, n, "" if n == 1 else "s", when))
 
 
 # ---------------------------------------------------------------------------
@@ -412,8 +475,7 @@ def discover(extra_roots=()) -> List[Path]:
 
 def is_stale_source(path) -> bool:
     """True if this path is a snapshot folder rather than the live sheets."""
-    parts = {p.lower() for p in Path(path).parts}
-    return any(marker in parts for marker in _NOT_A_SOURCE)
+    return any(_is_not_a_source(p) for p in Path(path).parts)
 
 
 def _cohort_key(cohort: str) -> Optional[str]:
