@@ -33,7 +33,9 @@ made of parts, each a SHA-256 of one input as the exporter sees it:
     reaches         the cohort's reach rows, every column (the hand-recorded
                     day weight included), in the order the exporter reads them
     animals         its animals' rows of the subjects table and its rows of
-                    the tracking-sheet records table
+                    the tracking-sheet records table, in the columns the
+                    export reads (RECORD_COLUMNS: not the row's id or the
+                    time the import wrote it)
     hand_scores     the hand pellet scores of its animals
     video_pellets   the per-pellet rows of its videos and animals
     video_sessions  the per-session rows of its animals (a filed tray with no
@@ -117,6 +119,16 @@ PARTS = ("reaches", "animals", "hand_scores", "video_pellets", "video_sessions",
 # (also on a tray with no reach, which no reach row carries) and its day
 # recording status come from these tables, so a change in either must rebuild
 # the cohort.
+
+# The columns of the animal_records table the export reads (odc_reaches: the
+# sheet columns pivoted wide per animal). The "animals" part hashes ONLY these.
+# WHY: the table also carries bookkeeping -- the row's id and the time the
+# import wrote it -- that the export never reads. Hashing them made every
+# cohort's fingerprint change on every import that rewrote its rows, so a night
+# with nothing new still rebuilt every cohort and every combined file. A column
+# added to the table later is left out until the export reads it: add it here
+# in the same change that makes the export read it.
+RECORD_COLUMNS = ("subject_id", "cohort_id", "source_tab", "record_no", "field", "value")
 
 
 # ----------------------------------------------------------------- hashing
@@ -216,7 +228,8 @@ def cohort_fingerprints(t: dict, cohorts: Iterable[str], exclusions, out_dir: Pa
         else:
             an.append("absent" if subjects is None else "empty")
         if records is not None and not records.empty and "cohort_id" in records:
-            an.append(frame_hash(records[records["cohort_id"] == cid]))
+            mine = records[records["cohort_id"] == cid]
+            an.append(frame_hash(mine[[c for c in RECORD_COLUMNS if c in mine.columns]]))
         else:
             an.append("absent" if records is None else "empty")
         parts["animals"] = _h(*an)

@@ -322,6 +322,33 @@ def test_two_nights_in_a_row(world):
         _identical_to_full(world, out, "night%d" % i)
 
 
+def test_a_night_that_only_rewrites_the_records_bookkeeping_rebuilds_nothing(world):
+    """WHY: the sheet import writes every cohort's animal_records rows with the
+    row's id and the time it was written. The export reads neither, so a night
+    on which the import rewrote them and nothing else changed must keep every
+    cohort -- hashing those two columns rebuilt every cohort every night, which
+    is what outgrew the nightly job's time limit."""
+    for n, r in enumerate(world.records):
+        r["id"], r["imported_at"] = n + 1, "2026-01-01 20:00:00"
+    world.write()
+    out = world.tmp / "inc" / "current"
+    _night(world, out)
+    for n, r in enumerate(world.records):
+        r["id"], r["imported_at"] = n + 101, "2026-01-02 20:00:00"
+    world.write()
+    m = _night(world, out)
+    assert m["incremental"]["mode"] == "incremental"
+    assert _rewritten(m) == set(), m["incremental"]
+    assert _kept(m) == ALL
+    _identical_to_full(world, out, "bookkeeping")
+    # ... while a changed VALUE in the same table still rebuilds its cohort.
+    world.records[0]["value"] = "70"
+    world.write()
+    m = _night(world, out)
+    assert _rewritten(m) == {"PROJA_01"}, m["incremental"]
+    _identical_to_full(world, out, "value")
+
+
 def test_an_unchanged_project_keeps_its_combined_files_untouched(world):
     out = world.tmp / "inc" / "current"
     _night(world, out)
