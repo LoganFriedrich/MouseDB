@@ -52,8 +52,11 @@ blank or accepts in another spelling, the ODC tab) this module names it,
 because nobody else will. A row that is not a performed surgery is never
 named for its id: a plan's id is not a problem until the surgery happens.
 
-Each import REPLACES that cohort's rows for the tabs it READ, so a correction
-made in the sheet replaces the old value instead of piling up beside it. The
+Each import brings that cohort's rows for the tabs it READ in step with the
+sheet, so a correction made in the sheet replaces the old value instead of
+piling up beside it. Rows the sheet still says the same thing about are left
+exactly as stored (``replace_cohort``), so an import that finds nothing new
+changes nothing. The
 sheet import (sheet_sync) runs this only after the importer has SAVED the same
 workbook: when the importer saved nothing (it recorded an error and undid the
 whole workbook), these rows are left as they were, so the animal details never
@@ -714,16 +717,51 @@ def ensure_table(db) -> None:
     _table().__table__.create(db.engine, checkfirst=True)
 
 
+_RECORD_KEY = ("subject_id", "source_tab", "record_no", "field", "value", "source_file")
+_DELETE_CHUNK = 500        # ids per DELETE, well under SQLite's bound-variable limit
+
+
+def _content_key(r) -> tuple:
+    """What a stored or a new record says, without the row's id or import time."""
+    return tuple(r.get(k) for k in _RECORD_KEY)
+
+
 def replace_cohort(db, cohort_id: str, tabs, records: List[dict]) -> int:
-    """Swap this cohort's rows for ``tabs`` with ``records`` in one transaction."""
+    """Bring this cohort's rows for ``tabs`` in step with ``records``, in one
+    transaction. Returns the number of records now stored for them.
+
+    Only what differs is written: a stored row that says exactly what a new
+    record says stays as it is (same id, same import time), a stored row no
+    record matches is deleted, and a record no stored row matches is added.
+    WHY not delete everything and insert again, as before: that gave every row
+    of every cohort a new id and a new import time on every import, so the
+    database looked changed in every row each night -- and a reader that fingerprints
+    the table (the nightly exports) saw every cohort as changed.
+    ``imported_at`` therefore means "when this value was first written"."""
     AnimalRecord = _table()
     ensure_table(db)
     now = datetime.now()
+    tabs = list(tabs)
     with db.session() as s:
-        s.query(AnimalRecord).filter(AnimalRecord.cohort_id == cohort_id,
-                                     AnimalRecord.source_tab.in_(list(tabs))
-                                     ).delete(synchronize_session=False)
-        s.bulk_insert_mappings(AnimalRecord, [dict(r, imported_at=now) for r in records])
+        stored: Dict[tuple, List[int]] = {}
+        if tabs:
+            for row in s.query(AnimalRecord).filter(AnimalRecord.cohort_id == cohort_id,
+                                                    AnimalRecord.source_tab.in_(tabs)
+                                                    ).order_by(AnimalRecord.id):
+                stored.setdefault(tuple(getattr(row, k) for k in _RECORD_KEY), []).append(row.id)
+        new_rows = []
+        for r in records:
+            ids = stored.get(_content_key(r))
+            if ids:
+                ids.pop(0)                 # already stored as it is: keep that row
+            else:
+                new_rows.append(dict(r, imported_at=now))
+        gone = [i for ids in stored.values() for i in ids]
+        for k in range(0, len(gone), _DELETE_CHUNK):
+            s.query(AnimalRecord).filter(AnimalRecord.id.in_(gone[k:k + _DELETE_CHUNK])
+                                         ).delete(synchronize_session=False)
+        if new_rows:
+            s.bulk_insert_mappings(AnimalRecord, new_rows)
     return len(records)
 
 

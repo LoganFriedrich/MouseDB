@@ -93,6 +93,58 @@ def test_import_replaces_instead_of_piling_up(tmp_path):
         assert s.query(AnimalRecord).count() == first["records"]
 
 
+def _rows(db):
+    from mousedb.schema import AnimalRecord
+    with db.session() as s:
+        return {(r.subject_id, r.source_tab, r.record_no, r.field):
+                (r.id, r.value, r.imported_at) for r in s.query(AnimalRecord).all()}
+
+
+def test_an_import_that_finds_nothing_new_changes_no_row(tmp_path):
+    """WHY: every import used to delete and re-insert the cohort's rows, so
+    every row got a new id and a new import time each night and every reader
+    that fingerprints the table saw every cohort as changed."""
+    from mousedb.database import Database
+    db = Database(tmp_path / "t.db")
+    p = tmp_path / "PROJA_01.xlsx"
+    _cnt_workbook(p)
+    first = ar.sync_cohort(db, "PROJA_01", p)
+    before = _rows(db)
+    second = ar.sync_cohort(db, "PROJA_01", p)
+    assert second["records"] == first["records"] > 0
+    assert _rows(db) == before                       # same ids, same values, same times
+
+
+def test_a_changed_value_replaces_only_its_own_row(tmp_path):
+    """A correction made in the sheet still replaces the old value, adds a
+    new animal's row and removes a row that left the sheet -- and nothing else
+    is touched."""
+    from mousedb.database import Database
+    db = Database(tmp_path / "t.db")
+    p = tmp_path / "PROJA_01.xlsx"
+    _cnt_workbook(p)
+    ar.sync_cohort(db, "PROJA_01", p)
+    before = _rows(db)
+    wb = openpyxl.load_workbook(p)
+    ws = wb["4_Contusion_Injury_Details"]
+    ws["G2"] = 70.0                                   # Actual_kd of PROJA_01_01: 65 -> 70
+    wb["0a_Metadata"].append(["PROJA_01_09", "M", None])      # a new animal
+    wb["5_SC_Injection_Details"].delete_rows(3)       # the second injection row is gone
+    wb.save(p)
+    r = ar.sync_cohort(db, "PROJA_01", p)
+    assert r["error"] is None
+    after = _rows(db)
+    key = ("PROJA_01_01", "4_Contusion_Injury_Details", 1, "Actual_kd")
+    assert after[key][1] == "70" and after[key][0] != before[key][0]
+    assert ("PROJA_01_09", "0a_Metadata", 1, "Sex") in after
+    assert ("PROJA_01_01", "5_SC_Injection_Details", 2, "Injected_Virus") not in after
+    for k, v in before.items():
+        if k in after and k != key:
+            assert after[k] == v, k                   # every other row is exactly as it was
+    assert after[("PROJA_01_01", "5_SC_Injection_Details", 1, "Injected_Virus")] == \
+        before[("PROJA_01_01", "5_SC_Injection_Details", 1, "Injected_Virus")]
+
+
 def test_sync_never_raises(tmp_path):
     r = ar.sync_cohort(None, "PROJA_01", tmp_path / "missing.xlsx")
     assert r["error"] and r["records"] == 0
