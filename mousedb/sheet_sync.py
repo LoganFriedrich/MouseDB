@@ -66,9 +66,13 @@ CLI (the GUI in MouseReach calls these with --json):
         project's cohort id, is refused in one line, exit 1, nothing recorded
     mousedb-sheets unpin CNT_05
     mousedb-sheets set-dir "<folder>"      # where the tracking sheets live
-        refused (exit 1, setting unchanged) for a folder that does not
-        exist, holds no tracking sheet, or is a snapshot/archive folder;
-        a folder typed relative to where you stand is recorded in full
+        the folder may be the sheets' own or a PARENT: one folder below it
+        holding sheets is used; several print a pick list (cohort count,
+        newest edit) and exit 1 with nothing saved. Refused (exit 1, setting
+        unchanged) for a folder that does not exist, holds no tracking sheet
+        here or below, or is a snapshot/archive/trash folder; a folder typed
+        relative to where you stand is recorded in full. --machine records it
+        for every login on this computer instead of only yours
 
 A workbook named directly (``mousedb import --file``, import_sheet_file) is
 refused, not imported, when the folder route would never read it: a copy
@@ -1495,25 +1499,80 @@ def _pin_command(cohort: str, filename: Optional[str]) -> int:
     return 0
 
 
-def _not_the_sheets_folder(folder) -> Optional[str]:
-    """Why ``folder`` cannot be recorded as the sheets folder, or None -- the
-    same tests ``mousedb cohort-sheets --set`` applies. WHY: set-dir would otherwise
-    record any text at all; a folder that does not exist, holds no tracking
-    sheet, or is a snapshot was saved, and every later status and import then
-    said "no tracking-sheet folder is configured" with no hint that the
-    setting itself was the problem."""
-    d = Path(folder)
+def resolve_sheets_folder(folder) -> Tuple[Optional[Path], list, Optional[str]]:
+    """What "set the sheets folder to ``folder``" means when ``folder`` may be a
+    PARENT of the sheets: ``(folder to record, pick list, why not)``. The tests
+    ``mousedb cohort-sheets --set``, ``set-dir`` and the Set sheets folder
+    button all apply. WHY tests at all: recording any text was possible once; a
+    folder that does not exist, holds no tracking sheet, or is a snapshot was
+    saved, and every later status and import then said "no tracking-sheet
+    folder is configured" with no hint that the setting itself was the problem.
+
+    * the folder itself holds sheets            -> it is recorded, as before;
+    * it holds none but exactly one folder below it does -> that one;
+    * it holds none and several folders below do -> no folder yet, and the
+      pick list (cohort_sheets.SheetFolder, newest edit first) for a person
+      to choose from;
+    * nothing holds sheets, the folder is not there, or it is a snapshot or
+      archive folder -> no folder, no list, and ``why`` worded for a person.
+    The search below is cohort_sheets' own bounded walk: depth-limited, and
+    snapshot, archive, backup and trash folders are not entered. The folder is
+    judged as an ABSOLUTE path (see the set-dir command)."""
+    d = Path(os.path.abspath(str(folder)))
     if not d.is_dir():
-        return "%s is not a folder" % d
+        return None, [], "%s is not a folder" % d
     snap = snapshot_folder_of(d)
     if snap:
-        return ("%s is inside the snapshot or archive folder '%s', not the live sheets; "
-                "its copies are out of date" % (d, snap))
-    if not available_cohorts(d):
-        from . import sheet_projects
-        return ("%s holds no tracking sheet (sheet names: %s)"
-                % (d, sheet_projects.describe()))
+        return None, [], ("%s is inside the snapshot or archive folder '%s', not the live "
+                          "sheets; its copies are out of date" % (d, snap))
+    if available_cohorts(d):
+        return d, [], None
+    below = _cs.sheet_folders_below(d)
+    if len(below) == 1:
+        return below[0].path, [], None
+    if below:
+        return None, below, ("%s holds no tracking sheet itself, but %d folders below it do"
+                             % (d, len(below)))
+    from . import sheet_projects
+    return None, [], ("%s holds no tracking sheet, here or in any folder below it "
+                      "(sheet names: %s)" % (d, sheet_projects.describe()))
+
+
+def record_sheets_folder(folder, machine: bool = False) -> Path:
+    """Record ``folder`` as the sheets folder: in this person's own settings
+    file, or with ``machine=True`` in the file every login on this computer
+    shares (the one ``mousedb config --machine`` writes). Returns the file
+    written. Raises ConfigError for a damaged file and PermissionError when the
+    machine file's folder is writable only by an administrator."""
+    if machine:
+        from . import config
+        return config.set_value("cohort_sheets_dir", str(Path(folder)), machine=True)
+    return set_cohort_sheets_dir(folder)
+
+
+def machine_setting_is_hidden(folder) -> Optional[str]:
+    """After a computer-wide setting: the person's own settings file may hold
+    a different sheets folder, and that one wins on this login. Returns a
+    sentence saying so, else None."""
+    try:
+        own = _cs._own_config().get("cohort_sheets_dir")
+    except ConfigError:
+        return None
+    if own and os.path.normcase(os.path.abspath(str(own))) != os.path.normcase(
+            os.path.abspath(str(folder))):
+        return ("[!] your own settings file (%s) names a different sheets folder, %s, and "
+                "that one wins on this login; remove it with 'mousedb config --unset "
+                "cohort_sheets_dir' to use the computer-wide one" % (CONFIG_PATH, own))
     return None
+
+
+def print_folder_choices(choices, how_to_set: str) -> None:
+    """The pick list printed for a person: one numbered line per folder with
+    its cohort count and newest edit, then how to choose one."""
+    print("Sheets were found in more than one folder -- choose one:")
+    for i, f in enumerate(choices, 1):
+        print(_ascii("  [%d] %s" % (i, _cs.describe_sheet_folder(f))))
+    print(_ascii("Then run again with that folder: %s" % how_to_set))
 
 
 def main(argv=None) -> int:
@@ -1536,8 +1595,12 @@ def main(argv=None) -> int:
     p.add_argument("filename")
     u = sub.add_parser("unpin", help="Forget a pin (newest file wins again)")
     u.add_argument("cohort")
-    sd = sub.add_parser("set-dir", help="Where the CNT tracking sheets live")
-    sd.add_argument("folder")
+    sd = sub.add_parser("set-dir", help="Where the tracking sheets live (a parent folder "
+                                        "is searched below)")
+    sd.add_argument("folder", help="the folder holding the sheets, or a folder above it")
+    sd.add_argument("--machine", action="store_true",
+                    help="record it for every login on this computer, not only yours "
+                         "(may need an administrator PowerShell)")
     args = ap.parse_args(argv)
     try:
         return _run(args)
@@ -1572,20 +1635,40 @@ def _run(args) -> int:
         # found no such folder and said "not configured", the very failure these
         # tests exist to stop. os.path.abspath, not resolve(): a mapped drive
         # letter is kept as the person sees it.
-        folder = Path(os.path.abspath(args.folder))
-        why = _not_the_sheets_folder(folder)
+        typed = Path(os.path.abspath(args.folder))
+        # The folder may be a PARENT of the sheets (resolve_sheets_folder): one
+        # folder below holding sheets is used, several make a pick list.
+        folder, choices, why = resolve_sheets_folder(typed)
+        if choices:
+            print(_ascii("[FAIL] %s; the sheets folder setting was not changed" % why))
+            print_folder_choices(choices, "mousedb-sheets set-dir%s <folder>"
+                                 % (" --machine" if args.machine else ""))
+            return 1
         if why:
             print(_ascii("[FAIL] %s; the sheets folder setting was not changed" % why))
-            for f in _refused_files(folder) if folder.is_dir() else []:
+            for f in _refused_files(typed) if typed.is_dir() else []:
                 print(_ascii("[!] not read as a sheet: %s -- %s" % (f.get("file"), f.get("reason"))))
             return 1
+        if folder != typed:
+            print(_ascii("found the sheets in %s (below %s)" % (folder, typed)))
         try:
-            written = set_cohort_sheets_dir(folder)
+            written = record_sheets_folder(folder, machine=args.machine)
         except ConfigError as e:
             # A damaged settings file is refused, never written over.
             print(_ascii("[FAIL] %s" % e))
             return 1
-        print(_ascii("sheets folder %s recorded in %s" % (folder, written)))
+        except PermissionError as e:
+            # The machine file's folder may be writable only by an administrator.
+            print(_ascii("[FAIL] could not write the computer-wide settings file: %s -- run "
+                         "this from an administrator PowerShell, or leave out --machine to "
+                         "set it for yourself only" % e))
+            return 1
+        print(_ascii("sheets folder %s recorded in %s%s" % (
+            folder, written, " (for every login on this computer)" if args.machine else "")))
+        if args.machine:
+            hidden = machine_setting_is_hidden(folder)
+            if hidden:
+                print(_ascii(hidden))
         return 0
     return 2
 

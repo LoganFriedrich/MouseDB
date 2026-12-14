@@ -898,8 +898,9 @@ never read as a sheet, whatever else they are called:
 - a file a mousedb tool wrote from a sheet: `_ODC`, `_summary_matrix`,
   `_updated` or `_fixed` anywhere after the sheet's name;
 - anything inside a folder named `archive`, `_archive`, `backup`, `generated`
-  or `old_cohort_scripts` (in any letter case), however deep -- copies kept
-  there are out of date.
+  or `old_cohort_scripts` (in any letter case), or a folder with the word
+  `trash` or `recycle` in its name ("... trash", `$RECYCLE.BIN`), however
+  deep -- copies kept there are out of date.
 
 A file that looks like a sheet but is not read is never dropped in silence:
 `mousedb-sheets status` and the import commands list it as
@@ -1232,26 +1233,55 @@ with that reason. Rename the file so it fits one.
 ## Setting the folder (once per machine, and if it ever moves)
 
 Press **Set sheets folder...** and pick the folder that contains the
-tracking workbooks. **Open folder** opens the current
-one in Explorer.
+tracking workbooks -- or any folder ABOVE it, such as the top of the synced
+drive. **Open folder** opens the current one in Explorer.
 
-A folder that holds no file read as a sheet, or that is inside an archive or
-snapshot folder (the folder names listed under "Which file is read"), is
-refused: a *Not the sheets folder* box says why and lists any files there
-that look like sheets but are not read, and the setting stays as it was.
-From a terminal, `mousedb-sheets set-dir "<folder>"` applies the same tests
-and also refuses a folder that does not exist. Both record the folder in
-full, so a folder typed relative to where you stand still works for the
-scheduled job and the GUI.
+When the folder you pick holds no sheet itself, the folders below it are
+searched (the same bounded search as `mousedb cohort-sheets --discover`: a
+few levels down, hidden folders skipped):
+
+* exactly one folder below holds sheets -> that folder is used, and the log
+  line says where it was found;
+* several do -> nothing is saved yet; a list appears, newest edit first, with
+  each folder's number of cohorts and the date of its newest edit, and you
+  pick the live one. Cancel the list and the setting stays as it was;
+* none does -> the *Not the sheets folder* box below.
+
+Folders named like a snapshot, archive, backup or **trash** (`archive`,
+`_archive`, `backup`, `generated`, anything with the word `trash` or
+`recycle` in its name) are never searched and never accepted: copies in them
+are out of date.
+
+A folder that holds no file read as a sheet (here or below), or that is inside
+such a folder, is refused: a *Not the sheets folder* box says why and lists
+any files there that look like sheets but are not read, and the setting stays
+as it was. From a terminal, `mousedb-sheets set-dir "<folder>"` (or
+`mousedb cohort-sheets --set "<folder>"`) applies the same tests and the same
+search, prints the same list when several folders hold sheets, and also
+refuses a folder that does not exist. All record the folder in full, so a
+folder typed relative to where you stand still works for the scheduled job and
+the GUI.
+
+`mousedb cohort-sheets --discover` only REPORTS what it finds on this computer
+(`--root "<folder>"` limits it to one tree). Add `--save` to record the folder
+when exactly one is found; with several it saves nothing and says so.
 
 The button and `set-dir` record the folder in YOUR OWN settings file. To set
 it once for everyone who logs in to this computer -- the scheduled import
-included, whichever login it runs as -- run, from an administrator
-PowerShell:
+included, whichever login it runs as -- press **Set for whole computer...**
+(it works like the button above), or from a terminal add `--machine`:
 
 ```
-mousedb config --machine --set cohort_sheets_dir "<folder>"
+mousedb-sheets set-dir "<folder>" --machine
+mousedb cohort-sheets --set "<folder>" --machine
 ```
+
+Writing the computer-wide file can need an administrator PowerShell; without
+the right, the button and the commands say so and change nothing. If your OWN
+settings file already names a different sheets folder, that one still wins on
+your login, and the command says so (remove it with
+`mousedb config --unset cohort_sheets_dir`). `mousedb config --machine --set
+cohort_sheets_dir "<folder>"` does the same without the checks.
 
 The folder is read from your own file first, then the machine file.
 

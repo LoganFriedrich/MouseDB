@@ -132,6 +132,12 @@ WHAT TO DO:
   Excel. It also refuses if the sheets folder has gone (moved, renamed, drive
   offline) since the last Refresh: it never recreates a missing folder.
 
+SET SHEETS FOLDER takes the sheets' own folder or any folder above it: below it
+the sheets are searched for (snapshot, archive and trash folders skipped); one
+folder is used, several are offered in a list with their cohort count and newest
+edit. "Set for whole computer..." does the same but records the choice for every
+login on this computer (may need an administrator).
+
 IMPORTING NEVER EDITS A WORKBOOK. Only "New cohort sheet" writes, and only a new file.
 Terminal equivalents: mousedb-sheets status | import | pin | unpin | set-dir,
 and mousedb new-sheet PROJECT_NN --animals 01-16 --output-dir <folder>
@@ -327,8 +333,12 @@ class TrackingSheetsTab(QWidget):
         row2 = QHBoxLayout()
         for text, slot, tip in (
             ("Set sheets folder...", self.set_folder,
-             "Point this machine at the folder holding the tracking workbooks. "
-             "Needed once per machine, and again if the folder moves."),
+             "Point this login at the folder holding the tracking workbooks, or at a "
+             "folder above it (the sheets are searched for below it). Needed once, and "
+             "again if the folder moves."),
+            ("Set for whole computer...", self.set_folder_for_computer,
+             "The same, but for every login on this computer (and the scheduled jobs). "
+             "May need an administrator."),
             ("Open folder", self.open_folder, "Open the sheets folder in Explorer."),
             ("New cohort sheet...", self.new_sheet,
              "Create a correctly formatted, empty tracking workbook for a NEW cohort. "
@@ -631,22 +641,19 @@ class TrackingSheetsTab(QWidget):
         self.refresh()
 
     # -------------------------------------------------------------- folder
-    def _folder_refusal(self, folder: Path) -> Optional[str]:
-        """Why ``folder`` cannot be the sheets folder, or None -- the tests of
-        'mousedb-sheets set-dir' (sheet_sync._not_the_sheets_folder)."""
-        from .. import sheet_sync
-        check = getattr(sheet_sync, "_not_the_sheets_folder", None)
-        if check is not None:
-            return check(folder)
-        from ..cohort_sheets import available_cohorts
-        if not folder.is_dir():
-            return "%s is not a folder" % folder
-        if not available_cohorts(folder):
-            return "%s holds no tracking sheet (named as 'mousedb sheet-projects --show' lists)" % folder
-        return None
-
     def set_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Folder holding the tracking workbooks")
+        """Set the sheets folder for this person (their own settings file)."""
+        self._choose_folder(machine=False)
+
+    def set_folder_for_computer(self):
+        """Set the sheets folder for every login on this computer (the machine
+        settings file; the scheduled jobs read it too). May need an
+        administrator."""
+        self._choose_folder(machine=True)
+
+    def _choose_folder(self, machine: bool):
+        d = QFileDialog.getExistingDirectory(
+            self, "Folder holding the tracking workbooks (or a folder above it)")
         if not d:
             return
         # Judged and saved as an ABSOLUTE path, by the same tests as
@@ -654,24 +661,50 @@ class TrackingSheetsTab(QWidget):
         # with "tracking" in a workbook's name -- a folder of refused copies or
         # an archive snapshot was saved, and every status afterwards said "not
         # configured" with no hint that the setting itself was the problem.
-        folder = Path(os.path.abspath(d))
-        why = self._folder_refusal(folder)
-        if why:
-            from .. import sheet_sync
+        # The chosen folder may also be a PARENT of the sheets: sheet_sync.
+        # resolve_sheets_folder searches below it, and when several folders
+        # hold sheets the person picks from a list (cohorts and newest edit).
+        from .. import sheet_sync
+        typed = Path(os.path.abspath(d))
+        folder, choices, why = sheet_sync.resolve_sheets_folder(typed)
+        if choices:
+            from .. import cohort_sheets as _cs
+            lines = [_cs.describe_sheet_folder(f) for f in choices]
+            self._log("%s" % why)
+            choice, ok = QInputDialog.getItem(
+                self, "Which folder holds the sheets?",
+                "Sheets were found in more than one folder below %s.\n"
+                "Pick the live one (newest edit first):" % typed, lines, 0, False)
+            if not ok:
+                self._log("No folder chosen; the sheets folder setting was not changed.")
+                return
+            folder = choices[lines.index(choice)].path
+        elif why:
             lister = getattr(sheet_sync, "_refused_files", None)
-            refused = lister(folder) if (lister is not None and folder.is_dir()) else []
+            refused = lister(typed) if (lister is not None and typed.is_dir()) else []
             extra = "".join("\n  - %s: %s" % (f.get("file"), f.get("reason")) for f in refused)
             self._log("[FAIL] %s; the sheets folder setting was not changed" % why)
             QMessageBox.warning(
                 self, "Not the sheets folder",
                 "%s.\n\nThe sheets folder setting was not changed. Pick the folder that "
-                "holds the live tracking workbooks.%s"
+                "holds the live tracking workbooks, or a folder above it.%s"
                 % (why, ("\n\nFiles there that look like sheets but are not read:" + extra)
                         if extra else ""))
             return
+        elif folder != typed:
+            self._log("Found the sheets in %s (below %s)" % (folder, typed))
         from .. import cohort_sheets
         try:
-            written = cohort_sheets.set_cohort_sheets_dir(folder)
+            written = sheet_sync.record_sheets_folder(folder, machine=machine)
+        except PermissionError as e:
+            # The computer-wide file's folder may be writable only by an administrator.
+            self._log("[FAIL] %s" % e)
+            QMessageBox.warning(
+                self, "Sheets folder not saved",
+                "%s\n\nThe computer-wide settings file cannot be written from this login. "
+                "Ask whoever looks after this computer, or use Set sheets folder... to set "
+                "it for yourself only.\n\nThe sheets folder setting was not changed." % e)
+            return
         except (OSError, ConfigError) as e:
             # ConfigError: the settings file is damaged -- refused, never
             # written over, so every other setting and pin in it survives.
@@ -679,7 +712,17 @@ class TrackingSheetsTab(QWidget):
             QMessageBox.warning(self, "Sheets folder not saved",
                                 "%s\n\nThe sheets folder setting was not changed." % e)
             return
-        self._log("Sheets folder %s recorded in %s" % (folder, written))
+        self._log("Sheets folder %s recorded in %s%s" % (
+            folder, written, " (every login on this computer)" if machine else ""))
+        if machine:
+            hidden = sheet_sync.machine_setting_is_hidden(folder)
+            if hidden:
+                self._log(hidden)
+                QMessageBox.warning(
+                    self, "Recorded -- but your own setting comes first",
+                    "%s was recorded for this computer, but %s" % (folder, hidden[4:]))
+                self.refresh()
+                return
         # WHY this check: an environment variable naming a usable folder takes
         # precedence over the recorded setting (cohort_sheets_dir), so the
         # choice just made would silently change nothing.

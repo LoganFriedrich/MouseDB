@@ -297,7 +297,7 @@ archive-status` ([docs/WATCHER_VIEWS.md](docs/WATCHER_VIEWS.md)).
 | `mousedb check [--cohort <cohort>] [-v] [--json]` | Data-completeness report per cohort (what each cohort is missing in the database). Like every command that opens the database, it first brings the table layout up to date (as `mousedb init` does); otherwise it only reads |
 | `mousedb dump [<table>] [-o <folder>]` | Copy database tables (projects, cohorts, subjects, weights, pellet scores, ramp entries, surgeries, virus preps, audit log) to CSV files for a person to look at, by default into `<mousedb_root>/database_dump`. Apart from bringing the table layout up to date (as `mousedb init` does), the database is only read |
 | `mousedb config --show` / `--set <key> <value>` / `--unset <key>` | Show, set or remove one machine-specific setting (add `--machine` for the settings file every login shares). See "Configuration" below |
-| `mousedb cohort-sheets` | Show the tracking-sheets folder, the files in it that are not read as sheets, and broken pins (`--cohort <cohort>` also shows that cohort's sheet). `--set <folder>` records the folder (refused if it holds no project's sheet, or looks like a snapshot copy); `--set-aspa <folder>` records the ASPA animal-sheets folder (workbooks named for a cohort letter, `<cohort letter>.xlsx`); `--discover` looks for the folder on this computer and records it when exactly one is found. All three write YOUR OWN settings file only |
+| `mousedb cohort-sheets` | Show the tracking-sheets folder, the files in it that are not read as sheets, and broken pins (`--cohort <cohort>` also shows that cohort's sheet). `--set <folder>` records the folder; the folder may also be a folder ABOVE the sheets, which is searched below (one folder holding sheets is used, several are listed with their cohort count and newest edit and nothing is saved; refused if nothing holds a project's sheet, or it looks like a snapshot, archive or trash copy); `--set-aspa <folder>` records the ASPA animal-sheets folder (workbooks named for a cohort letter, `<cohort letter>.xlsx`); `--discover` only reports where sheets are on this computer (`--root <folder>` looks only below that folder) and records the folder only with `--save`, when exactly one is found. `--set` and `--discover --save` write YOUR OWN settings file; add `--machine` to write the computer-wide file every login shares (may need an administrator). `--set-aspa` writes your own file only |
 | `mousedb import-reaches` options | `--all` ignores the ledger and imports every file again (slow); `--include-processing` also reads results still in the pipeline's Processing folder; `--limit N` imports at most N files; `--force` writes even while a MouseReach watcher that writes the database is running (see "Scheduled jobs"); `--verbose` prints more |
 | `mousedb-update-sheets <workbook> [--output-dir <folder>]` | Fill the `2_ODC_Animal_Tracking` tab of a tracking workbook and write the result as a COPY, `<name>_updated.xlsx`, into `--output-dir` (default: a `processed` folder in the folder you run it from). The original workbook is never changed. With no options it asks in the terminal which workbook to use. (`--all` processes only workbooks named in one fixed built-in pattern, so on most computers it finds none -- give the workbook instead) |
 | `mousedb-reorganize [--dir <folder>]` | Asks in the terminal which Excel workbooks and tabs in the folder to use, and writes their pellet scores one row per pellet to `reorganized_data_long_format.csv` in that folder (replacing it). The database is not touched. Close the workbooks in Excel first |
@@ -492,13 +492,18 @@ tracking-sheets folder (`cohort_sheets_dir`), the ASPA sheets folder
 (`mousereach_route_cmd`, `mousereach_env`) are all read from your own file
 laid over the machine file. `mousedb-sheets set-dir`, the Tracking Sheets
 tab's **Set sheets folder...** and **This is the sheet** write to your own
-file; to give the sheets folder to everyone who logs in to the computer
+file (the folder given to set-dir and the button may also be a folder above
+the sheets; it is searched below, and several finds are listed to pick from);
+to give the sheets folder to everyone who logs in to the computer
 (including a scheduled job running as another login), set it in the machine
-file instead:
+file instead -- the tab's **Set for whole computer...** button, or:
 
 ```
-mousedb config --machine --set cohort_sheets_dir "<folder holding the tracking workbooks>"
+mousedb-sheets set-dir "<folder holding the tracking workbooks, or above it>" --machine
 ```
+
+(`mousedb config --machine --set cohort_sheets_dir "<folder>"` writes the same
+key without searching or checking the folder.)
 
 The ASPA sheets folder is the exception: it is set with
 `mousedb cohort-sheets --set-aspa <folder>`, which writes YOUR OWN settings
