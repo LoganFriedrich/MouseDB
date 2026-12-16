@@ -83,6 +83,7 @@ KEYS = {
     "mousebrain_pipeline_root": "MOUSEBRAIN_PIPELINE_ROOT",
     "mousebrain_registry_root": "MOUSEBRAIN_REGISTRY_ROOT",
     "cohort_sheets_dir": "MOUSEDB_COHORT_SHEETS",
+    "sheet_versions_dir": "MOUSEDB_SHEET_VERSIONS",
     "mousereach_route_cmd": "MOUSEDB_MOUSEREACH_ROUTE_CMD",
     "mousereach_env": "MOUSEDB_MOUSEREACH_ENV",
     "lab_name": "MOUSEDB_LAB_NAME",
@@ -421,8 +422,14 @@ KEY_HELP = {
     "mousebrain_registry_root": ("dir", "Where the tissue tool records its analysis "
                                         "outputs. Leave unset to use the standard place "
                                         "inside the folder above."),
-    "cohort_sheets_dir": ("dir", "The folder holding the tracking workbooks. Read only "
-                                 "-- nothing here ever writes into it."),
+    "cohort_sheets_dir": ("dir", "The folder holding the tracking workbooks. The only "
+                                 "things written into it are the FIX THESE file, a new "
+                                 "cohort's blank sheet, and the day summaries of the "
+                                 "cohorts being tested (mousedb-fill-summaries)."),
+    "sheet_versions_dir": ("dir", "Where a tracking workbook's version from before a "
+                                  "summary fill is kept. Outside the folder above, so an "
+                                  "old version is never read as a sheet. Without it the "
+                                  "day summaries are worked out but never written."),
     "mousereach_route_cmd": ("text", "The command used to ask the reaching tool to hold "
                                      "a video for review. Leave unset unless it was "
                                      "installed somewhere unusual."),

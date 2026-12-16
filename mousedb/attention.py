@@ -35,6 +35,13 @@ WHAT IS GATHERED
    (missing_videos.py): one item per missing recording (day + tray), saying
    which animals and what to do. The tab folds them into one line per cohort
    (missing_videos.fold_for_tab).
+4. The day-summary fill (cohort_tools.fill_summaries, its ledger): for each
+   cohort, what its last fill found in the scores that only a person can put
+   right -- a pellet left blank in a scored tray, a score that is not 0, 1 or
+   2, a tray row without scores on a scored day, a number in the summary grid
+   for a day with no scores, a formula where a value belongs -- and a fill
+   that failed, or that was put off two runs in a row because the workbook
+   was in use.
 Frozen workbooks (the letter cohorts) are not listed: nobody corrects them.
 
 THE FIX THESE FILE
@@ -207,8 +214,10 @@ def items() -> List[dict]:
     cannot be read is itself an item, never silence."""
     out: List[dict] = []
     from .missing_videos import items as missing_video_items
+    from .cohort_tools.fill_summaries import attention_items as summary_fill_items
     for name, fn in (("reaching pipeline", mousereach_items), ("sheet import", sheet_items),
-                     ("missing videos", missing_video_items)):
+                     ("missing videos", missing_video_items),
+                     ("summary fill", summary_fill_items)):
         try:
             out += fn()
         except Exception as e:
