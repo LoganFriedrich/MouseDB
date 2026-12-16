@@ -890,7 +890,8 @@ trays, pellets presented, missed / displaced / retrieved / contacted as counts
 and percentages) and `3f_Summary_Values` (the grid: animals down, days across,
 one block per measure). Nobody pastes into them any more. The command
 `mousedb-fill-summaries` works the numbers out from the scores and writes them
-in. Schedule it nightly, after the sheet import; by hand, in a terminal with
+in. Schedule it nightly, shortly before the sheet import, so that import
+records the fresh summaries; by hand, in a terminal with
 the MouseDB environment active (`conda activate MouseDB`):
 
     mousedb-fill-summaries --dry-run             # list every cell it would write, change nothing
@@ -915,8 +916,12 @@ What it does, and what to expect:
 - A scored day with no column in the grid gets one. If the grid already has
   empty columns prepared for later days, those days are moved along so the
   new day sits in order; a prepared day the scores do not have is dropped.
-  Otherwise the column goes after the last one, with the gap the grid leaves
-  between weeks.
+  In a new cohort's sheet, where the columns are laid out ahead with labels
+  (Flat, Pillar ...) under an empty Date row, the day takes the next such
+  column whose tray type starts with the day's tray letter, and the date is
+  written for you. Otherwise the column goes after the last one, with the gap
+  the grid leaves between weeks. (Ramp-day columns are not pellet days: their
+  dates and values stay a person's.)
 - A block is filled with the measure its title names (Retrieved, Contacted,
   Missed, Displaced). A block whose numbers are plainly another measure than
   its title is treated as that measure and its title corrected.
