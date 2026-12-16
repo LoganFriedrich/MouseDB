@@ -87,7 +87,7 @@ file, not a lock file. Everything here reads; fetch_cohort_sheet exists
 precisely so that a tool which might open a workbook for writing gets a copy in
 its own working directory instead.
 
-Two things in mousedb are BUILT to write into the folder. The first is the
+Three things in mousedb are BUILT to write into the folder. The first is the
 FIX THESE file: after every import that writes, every cohort with something a
 person must fix in its sheet (attention.py: a date read as a typo, a failed
 import, a video the reaching pipeline cannot check against the hand scores) gets
@@ -101,10 +101,20 @@ Sheets tab's "New cohort sheet..." button (gui.sheets_tab.new_sheet). When a
 person clicks it and types a new cohort's name and start date, it runs
 ``cohort_tools.make_sheets --new --output-dir <the configured folder>``, which
 creates that cohort's empty workbook there -- the folder is where the new sheet
-will be kept, so that is where it is made. Nothing else may write there. That
+will be kept, so that is where it is made. That
 write never replaces or sits beside an existing workbook of the cohort, and
 never closes Excel (cohort_tools.make_sheets, "A NEW SHEET NEVER REPLACES A
-FILE").
+FILE"). The third is the day-summary fill (cohort_tools.fill_summaries,
+``mousedb-fill-summaries``): for a cohort still being tested it writes the
+day summaries worked out from the pellet scores into that cohort's own
+workbook -- the summary rows of 3c_Manual_Summary and the animal-by-day cells
+of 3f_Summary_Values, nothing else. WHY in the sheet itself: those two tabs
+are where people look at the days, and filling them by pasting fell behind
+and went stale. It writes single cells into the file without re-saving the
+workbook, keeps the version from before under the setting
+``sheet_versions_dir`` (outside this folder), and leaves alone a workbook
+that is open or was changed in the last half hour. Nothing else may write
+there.
 
 Other tools write wherever they are pointed or run from, so pointed at the
 live folder, or run from inside it, they would write there too -- which is

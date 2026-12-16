@@ -882,6 +882,79 @@ They are shown in two places:
 
 The letter (ASPA) workbooks are frozen, so nothing is listed for them.
 
+### The day summaries are filled for you
+
+Pellet scores are typed into `3b_Manual_Tray`. Two tabs of the same workbook
+summarise them for people: `3c_Manual_Summary` (one row per animal per day:
+trays, pellets presented, missed / displaced / retrieved / contacted as counts
+and percentages) and `3f_Summary_Values` (the grid: animals down, days across,
+one block per measure). Nobody pastes into them any more. The command
+`mousedb-fill-summaries` works the numbers out from the scores and writes them
+in. Schedule it nightly, shortly before the sheet import, so that import
+records the fresh summaries; by hand, in a terminal with
+the MouseDB environment active (`conda activate MouseDB`):
+
+    mousedb-fill-summaries --dry-run             # list every cell it would write, change nothing
+    mousedb-fill-summaries                       # fill every cohort still being tested
+    mousedb-fill-summaries --cohort PROJA_NN     # one cohort, also a finished one
+    mousedb-fill-summaries --file <copy.xlsx> --out <folder>   # try it on a copy
+
+Which workbooks: those with a scored day in the last 21 days
+(`--active-days N` changes that). A finished cohort is left alone unless named.
+
+What it does, and what to expect:
+
+- Everything is worked out by animal and date, not by where a row sits. An
+  animal that died or left the study has no rows from then on, so its cells
+  stay empty and its row stays. Nothing is filled in for an animal that was
+  not tested.
+- A percentage is out of the pellets presented: 20 per scored tray. A day
+  with two trays is out of 40.
+- A pellet left blank in a scored tray still counts as presented, and a score
+  that is not 0, 1 or 2 counts as nothing. Both are listed in the FIX THESE
+  file with the cell to correct; the scores themselves are never changed.
+- A scored day with no column in the grid gets one. If the grid already has
+  empty columns prepared for later days, those days are moved along so the
+  new day sits in order; a prepared day the scores do not have is dropped.
+  In a new cohort's sheet, where the columns are laid out ahead with labels
+  (Flat, Pillar ...) under an empty Date row, the day takes the next such
+  column whose tray type starts with the day's tray letter, and the date is
+  written for you. Otherwise the column goes after the last one, with the gap
+  the grid leaves between weeks. (Ramp-day columns are not pellet days: their
+  dates and values stay a person's.)
+- A block is filled with the measure its title names (Retrieved, Contacted,
+  Missed, Displaced). A block whose numbers are plainly another measure than
+  its title is treated as that measure and its title corrected.
+- All blocks share the first block's dates; a later block's date that
+  disagrees is corrected.
+- A value already there that differs from the scores is replaced, and the
+  command prints the old and the new value.
+- It writes only the animal-by-day cells, the summary rows of 3c, and the
+  header of a new or re-dated column. Marks, averages and other formulas,
+  notes and other tables on the tab are left alone, and a cell holding a
+  formula is never overwritten (it is listed instead).
+- Averages and other formulas that read the filled cells show their new
+  result when the workbook is next opened in Excel.
+
+When it does not write:
+
+- The workbook is open in Excel on the same computer, or was changed in the
+  last 30 minutes: it is left for the next run (`--force` skips the 30-minute
+  wait). After two runs in a row like that, a line appears in the FIX THESE
+  file asking for the workbook to be closed overnight.
+- The setting `sheet_versions_dir` is not set: nothing is written, and the
+  command says so. That folder receives the workbook as it was before each
+  fill (the newest 30 per workbook are kept), so set it to a folder outside
+  the sheets folder: `mousedb config --set sheet_versions_dir <folder>`, or
+  put the key in the settings file.
+- The filled workbook did not pass its own check (only the planned cells may
+  differ from the workbook as it was): nothing is written and the command
+  exits with an error.
+
+Each run adds a line per workbook to `logs/summary_fills.jsonl` in the mousedb
+folder. To undo a fill, copy the version from `sheet_versions_dir` back, or
+use the sheet's own version history.
+
 ### Which file is read: the name, and pins
 
 **The name.** A file is a cohort's sheet only if its name STARTS with its
