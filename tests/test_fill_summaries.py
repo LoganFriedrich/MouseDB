@@ -240,6 +240,38 @@ def test_prepared_empty_columns_are_moved_along_to_make_room():
     assert any("dropped" in n for n in plan.notes)
 
 
+def test_a_new_sheet_with_labels_but_no_dates_is_dated_by_the_scores():
+    # A new cohort's grid: columns laid out as Ramps, Ramps, Flat, Pillar, no dates.
+    entry = ([(day(0), ANIMALS[0], "Flat Training", "F%d" % n, tray()) for n in (1, 2, 3, 4)]
+             + four_trays(day(1), ANIMALS[0], "Pillar Training"))
+    data, _ = make_workbook(entry, [])
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    g = wb[fs.GRID_TAB]
+    for top in (1, 14):
+        for c, (tp, word) in enumerate([("Training 1", "Ramps"), ("Training 2", "Ramps"),
+                                        ("Training 3", "Flat"), ("Training 4", "Pillar")], 2):
+            g.cell(top + 2, c, tp)
+            g.cell(top + 4, c, word)
+    out = io.BytesIO()
+    wb.save(out)
+    plan = fs.plan_workbook(out.getvalue())
+    after = fs.build(out.getvalue(), plan)
+    assert fs.check(out.getvalue(), after, plan) == []
+    g = grid(after)
+    assert [fs._as_date(g.cell(4, c).value, serial_ok=True) for c in (2, 3, 4, 5)] == [
+        None, None, day(0), day(1)]
+    assert fs._as_date(g.cell(17, 5).value, serial_ok=True) == day(1)
+    assert g.cell(7, 4).value == 50 and g.cell(7, 5).value == 50 and g.cell(20, 5).value == 75
+    assert plan.issues == [] and fs.plan_workbook(after).changes == []
+
+
+def test_a_grid_with_nowhere_to_put_the_first_day_says_so():
+    data, _ = make_workbook(four_trays(day(0), ANIMALS[0]), [])
+    plan = fs.plan_workbook(data)
+    assert not changes(plan, fs.GRID_TAB)
+    assert any("no dated column" in i for i in plan.issues)
+
+
 def test_a_later_block_with_other_dates_is_brought_in_step_with_the_first():
     entry = []
     for n in (0, 1, 2):

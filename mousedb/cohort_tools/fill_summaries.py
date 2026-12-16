@@ -37,8 +37,11 @@ The rules:
 4. A scored day with no column in the grid gets one. If the grid has columns
    prepared for later days that are still empty, the days are moved along so
    the new day sits in order (the scores decide which days exist, not a
-   calendar typed in advance); otherwise the column is added after the last
-   one, leaving the gap the grid leaves between weeks.
+   calendar typed in advance). If it has columns laid out ahead with labels
+   but no dates (a new cohort's sheet: "Flat", "Pillar" ... under an empty
+   Date row), the day takes the next of them whose tray type starts with the
+   day's tray letter. Otherwise the column is added after the last one,
+   leaving the gap the grid leaves between weeks.
 5. A block is filled with the measure its title names. A block whose numbers
    are plainly another measure than its title (a block headed "Displaced"
    holding the contacted percentages) is treated as that measure and its title
@@ -620,12 +623,62 @@ def _plan_grid(ws_v, ws_f, raw: RawWorkbook, days, plan: Plan) -> None:
         letter = letters.most_common(1)[0][0] if letters else None
         return phase, (words.get(letter, letter) if letter else None)
 
-    def set_date(c, d, why, like_col):
+    def date_style(b, c):
+        """The style for a date written into column c of a block's Date row:
+        the cell's own, else that of the nearest styled cell of the row (a
+        date without a date format shows as a bare number)."""
+        own = style(b.date_row, c)
+        if own:
+            return own
+        for step in range(1, ws_v.max_column + 1):
+            for cc in (c - step, c + step):
+                if cc >= 2 and style(b.date_row, cc):
+                    return style(b.date_row, cc)
+        return None
+
+    def set_date(c, d, why, like_col=None):
         for b in synced:
-            put(b.date_row, c, d, why, style_from=None if style(b.date_row, c) else like_col)
+            if is_formula(b.date_row, c):
+                plan.issues.append("%s!%s holds a formula where %s belongs; it was left as it is"
+                                   % (GRID_TAB, make_ref(b.date_row, c), why))
+                continue
+            planned[(b.date_row, c)] = d
+            plan.add(GRID_TAB, make_ref(b.date_row, c), ws_v.cell(b.date_row, c).value, d, why,
+                     date_style(b, c))
             b.cols[c] = d
 
+    def prepared_undated_column(d):
+        """A column laid out ahead of time for a day like d: right of the last
+        dated column, labelled, without a date and without values."""
+        letters = Counter(l for (a, dd), day in days.items() if dd == d for l in day.tray_letters)
+        letter = letters.most_common(1)[0][0] if letters else None
+        start = max(ref_block.cols) + 1 if ref_block.cols else 2
+        for c in range(start, ws_v.max_column + 1):
+            if not _blank(val(ref_block.date_row, c)) or not column_is_empty(c):
+                continue
+            tp = val(ref_block.tp_row, c) if ref_block.tp_row else None
+            tray = val(ref_block.tray_row, c) if ref_block.tray_row else None
+            if _blank(tp) and _blank(tray):
+                continue
+            if ref_block.tray_row and letter and not _blank(tray) \
+                    and not str(tray).strip().upper().startswith(letter):
+                continue
+            return c
+        return None
+
     def append_column(d):
+        c = prepared_undated_column(d)
+        if c is not None:
+            set_date(c, d, "the date of the prepared column %s" % col_letters(c))
+            plan.notes.append("%s: prepared column %s dated %s" % (
+                GRID_TAB, col_letters(c), d.strftime("%Y-%m-%d")))
+            return
+        if not ref_block.cols:
+            plan.issues.append("%s has no dated column and none laid out ahead for %s, so the "
+                               "day's summaries have no place in the grid. Put the first date "
+                               "in the Date row; later days follow by themselves"
+                               % (GRID_TAB, d.strftime("%Y-%m-%d")))
+            return
         last = max(ref_block.cols)
         gap = 1
         ordered = sorted(ref_block.cols)
