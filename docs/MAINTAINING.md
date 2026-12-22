@@ -358,8 +358,9 @@ rebuild every night. `RECORD_COLUMNS` is the example.
 2. Existing field names and codes stay (question 8). Renamed columns are
    explained in the export's own README and dictionary.
 3. Run the tests, then prove the incremental path:
-   `mousedb export-incremental-check` builds the exports twice from the same
-   snapshot (incrementally, and from nothing) and compares every file byte
+   `mousedb export-incremental-check --snapshot-dir <copy of the snapshot>
+   --work <empty scratch folder>` with `--previous` or `--base-snapshot`
+   (INSTALL.md) builds the exports twice from the same snapshot (incrementally, and from nothing) and compares every file byte
    for byte.
 4. To rename an output folder: INSTALL.md, "Renaming an output folder".
 5. Expect a full rebuild the night after the deploy.

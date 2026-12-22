@@ -4,6 +4,10 @@ The rules for changing this repository, for a person and for an AI coding
 assistant alike. An assistant starting cold reads this page first; nothing
 here depends on which assistant it is, or on any earlier session's memory.
 
+To work with an assistant: open the assistant in a
+clone, signed in with the lab's own account (no API key is needed), and begin
+with "Read CONTRIBUTING.md first, then ...".
+
 (This page plays the part an `AGENTS.md` usually plays. A lab's commit
 guards may refuse a file with that name in a tool repository, because such
 files tend to carry lab-private notes. If your lab allows one, make it a
@@ -99,8 +103,7 @@ Needs the lab's word first:
 - Changing a setting in the machine file or the lab settings file.
 - Editing a tracking workbook; deleting anything that is not plainly your
   own scratch work.
-- A forced push, a history rewrite, skipping the commit hooks, making the
-  repository public.
+- A forced push, a history rewrite, skipping the commit hooks.
 
 When in doubt, treat it as needing a word. When a decision is a judgment
 about the science or the lab's data, it is the lab's, not yours.
