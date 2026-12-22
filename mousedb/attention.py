@@ -28,7 +28,8 @@ WHAT IS GATHERED
    had to repair (its REPAIRED warnings) -- correct those in the sheet --
    every table it refused to bring in step with the sheet because the
    sheet read as broken (its NOT SYNCED lines), every animal fact
-   (birth, death, sex) the sheet gives differently from the database, and
+   (birth, death, sex) the sheet gives differently from the database, a
+   Cohort column of 0a_Metadata that names another cohort, and
    every animal the database holds that the sheet no longer names and that
    nothing is recorded for.
 3. Hand-scored sessions with no video anywhere in the reaching pipeline
@@ -193,6 +194,13 @@ def sheet_items(cohort_ids: Optional[List[str]] = None) -> List[dict]:
                 "database value was kept. Correct whichever is wrong -- the sheet, or the "
                 "animal in the GUI" % (d.get("subject_id"), str(d.get("field")).replace("_", " "),
                                        d.get("database"), d.get("sheet")))})
+        # The tab's own Cohort column names another cohort (a copied template).
+        wrong = ((e.get("sheet_sync") or {}).get("subjects") or {}).get("wrong_cohort") or {}
+        if wrong:
+            out.append({"cohort_id": cid, "source": "sheet import", "says": (
+                "The Cohort column of the 0a_Metadata tab says %s for %d animal(s) of %s "
+                "(%s). Change it to %s" % (" and ".join(sorted(set(wrong.values()))), len(wrong), cid,
+                                           ", ".join(sorted(wrong)), cid))})
         # An animal the database holds, that the sheet no longer names and
         # that nothing is recorded for: a person decides whether it is real
         # (importers._report_animals_not_in_sheet). Nothing removes it.

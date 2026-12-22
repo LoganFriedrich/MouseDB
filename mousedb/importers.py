@@ -499,6 +499,13 @@ class ExcelImporter:
             subject_id = self._resolve_subject_id(raw_id, cohort_id, '0a_Metadata')
             if not subject_id:
                 continue  # _resolve_subject_id recorded why
+            named = row.get('Cohort')
+            if not self._blank(named) and re.fullmatch(r'[A-Za-z]+_\d+', str(named).strip()) \
+                    and str(named).strip().upper() != cohort_id.upper():
+                # Not used by the import (the animal id says the cohort), but
+                # wrong for whoever reads the sheet: a person corrects it.
+                self._sync_state().setdefault('subjects', {}).setdefault(
+                    'wrong_cohort', {})[subject_id] = str(named).strip()
             died = self._parse_date(row.get('Date_of_Death'))
             if died is not None and died <= (getattr(self, 'today', None) or date.today()):
                 # Remembered so a contusion row's Survived cell can never undo

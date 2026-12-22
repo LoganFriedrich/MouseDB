@@ -166,3 +166,22 @@ def test_an_animal_named_only_on_count_less_ladder_rows_is_listed_and_the_line_s
     line = next(w for w in r["warnings"] if w.startswith(LEFT_OUT))
     assert "6_Ladder row without step counts" in line
     assert "no import, button or mousedb command removes an animal" in line
+
+
+def test_a_cohort_column_that_names_another_cohort_is_put_in_front_of_a_person(tmp_path, monkeypatch):
+    """A new cohort's workbook copied from an older one kept the old cohort's
+    name on every row: harmless to the import, wrong for a reader."""
+    p = _sheet(tmp_path)
+    wb = openpyxl.load_workbook(p)
+    ws = wb["0a_Metadata"]
+    ws["E1"] = "Cohort"
+    ws["E2"], ws["E3"] = "PROJA_05", "PROJA_01"
+    wb.save(p)
+    r = ExcelImporter(_db(tmp_path, NAMED)).import_cohort_file(p)
+    assert r["sheet_sync"]["subjects"]["wrong_cohort"] == {"PROJA_01_01": "PROJA_05"}
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(json.dumps(dict(r, cohort_id=COHORT, success=True, dry_run=False), default=str) + "\n",
+                      encoding="utf-8")
+    monkeypatch.setattr(sheet_sync, "LEDGER", ledger)
+    says = [i["says"] for i in attention.sheet_items([COHORT])]
+    assert [s for s in says if "says PROJA_05 for 1 animal(s)" in s and s.endswith("Change it to PROJA_01")], says
