@@ -441,6 +441,69 @@ def scheduled_job_health(problems: List[str]) -> Optional[dict]:
     return report
 
 
+# A lab may run its own watchdog over its machines (not part of this tool). When
+# it leaves a report beside the health report, in the same shape, the status
+# screen shows what it found. The name is fixed here; the file is optional.
+WATCHDOG_REPORT_NAME = "lab_watchdog.json"
+
+# Such a watchdog runs every few minutes, so a report older than this means the
+# watchdog itself stopped -- and then nothing is watching the machines.
+STALE_WATCHDOG_HOURS = 2
+
+# More lines than this would bury the other problems; the rest are counted.
+WATCHDOG_LINES_SHOWN = 5
+
+
+def watchdog_problems(path: Path, now=None) -> List[str]:
+    """Problem lines from a machine watchdog's report; none when there is no
+    report (a lab without a watchdog) or it found nothing.
+
+    WHY HERE: the watchdog tells its own reader by its own channel, but a person
+    looking at this screen must not have to know that channel exists. A report
+    that has gone stale is itself a line: a silent watchdog reads exactly like
+    a healthy lab unless its silence is said out loud."""
+    import datetime as _dt
+
+    try:
+        report = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        return ["the machine watchdog's report could not be read (%s): %s" % (path, e)]
+    if not isinstance(report, dict):
+        return ["the machine watchdog's report is not a report: %s" % path]
+    out: List[str] = []
+    now = now or _dt.datetime.now()
+    try:
+        age_hours = (now - _dt.datetime.fromisoformat(
+            str(report.get("checked_at")))).total_seconds() / 3600.0
+    except ValueError:
+        age_hours = None
+    if age_hours is None:
+        out.append("the machine watchdog's report carries no time, so its age "
+                   "is unknown: %s" % path)
+    elif age_hours > STALE_WATCHDOG_HOURS:
+        out.append("the machine watchdog has not run for %s, so nothing is "
+                   "currently watching the machines (%s)"
+                   % (describe_age(age_hours), path))
+    if report.get("failing"):
+        texts = [str(a.get("text")) for a in report.get("alarms") or []
+                 if isinstance(a, dict) and a.get("text")]
+        if not texts:
+            texts = [str(d).split("|")[0].strip() for d in report.get("detail") or []]
+        # The watchdog's own lines that are not alarms on a machine (its
+        # channel being down) are only in "detail".
+        texts += [str(d).split("|")[0].strip() for d in report.get("detail") or []
+                  if "alarm channel is down" in str(d)
+                  and str(d).split("|")[0].strip() not in texts]
+        for t in texts[:WATCHDOG_LINES_SHOWN]:
+            out.append("machine watchdog: %s" % t)
+        if len(texts) > WATCHDOG_LINES_SHOWN:
+            out.append("machine watchdog: and %d more (%s)"
+                       % (len(texts) - WATCHDOG_LINES_SHOWN, path))
+    return out
+
+
 def rows_without_file_problem(path: Path) -> Optional[str]:
     """A problem line when the last reach import found videos whose rows are in
     the database but whose results file is gone from the pipeline (and that are
@@ -572,6 +635,11 @@ def status(snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
             "not appear until it does." % (out["snapshot_age"], snap_time))
 
     out["jobs"] = scheduled_job_health(out["problems"])
+    try:
+        out["problems"].extend(watchdog_problems(
+            Path(require("mousedb_root")) / "logs" / WATCHDOG_REPORT_NAME))
+    except Exception as e:
+        out["problems"].append("the machine watchdog's report is unavailable: %s" % e)
     try:
         from .import_reaches import ROWS_WITHOUT_FILE_NAME
         line = rows_without_file_problem(
