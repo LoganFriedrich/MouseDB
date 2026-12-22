@@ -41,6 +41,10 @@ The suite covers:
   synthetic inputs; none needs the lab's database (INSTALL.md, "The tests
   never touch your real data").
 
+If the environment's install points at a separate runtime copy and not at
+this checkout, pin the checkout first or pytest tests the installed code
+(CONTRIBUTING.md, "Running the tests").
+
 `testpaths` in `pyproject.toml` keeps discovery scoped to `tests/`;
 running `pytest` from the repo root will not crawl `.venv/` or any of the
 stray `pytest-cache-files-*/` directories.
@@ -50,8 +54,9 @@ stray `pytest-cache-files-*/` directories.
 ```
 mousedb/
 ├── README.md            # this file
-├── INSTALL.md           # install + GUI usage walkthrough
-├── docs/                # operator guides (MouseReach Video Processing Progress, Tracking Sheets)
+├── INSTALL.md           # install, configuration, commands, scheduled jobs
+├── CONTRIBUTING.md      # rules for changing the code (people and AI assistants start here)
+├── docs/                # maintainer's guide, operations runbook, operator guides (docs/README.md lists them)
 ├── environment.yml      # conda env spec
 ├── pyproject.toml       # pip / pytest / ruff / coverage config
 ├── manual_setup_check.py  # interactive smoke-script (not collected by pytest)
@@ -59,7 +64,21 @@ mousedb/
 └── mousedb/             # core package source
 ```
 
-## For first-time contributors
+## For maintainers and contributors
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) -- what to read first, the rules that
+  must be kept, what may be done without asking, tests, branches, merge
+  and deploy. An AI coding assistant starts there too.
+- [docs/MAINTAINING.md](docs/MAINTAINING.md) -- the maintainer's guide: parts,
+  machines, deploy and going back, data and backups, schema and export
+  changes, known problems, settings.
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) -- the runbook for the scheduled
+  jobs: order, health check, common faults and fixes.
+- [docs/README.md](docs/README.md) -- every document, one line each.
+
+mousedb needs no AI service, account or API key to run.
+
+First steps with the code:
 
 1. `pip install -e ".[dev]"` so `pytest`, `nbclient`, `papermill`, `black`,
    and `ruff` are available.
@@ -84,5 +103,5 @@ GUI bugs, a screenshot helps a lot.
 - [The watcher views](docs/WATCHER_VIEWS.md) -- `mousedb video-status` / `archive-status` and the web dashboard: what they count, which file they read, and why they show one computer's watcher records only (the whole pipeline is shown on the MouseReach Video Processing Progress tab).
 - [The Protocol Manager](docs/PROTOCOL_MANAGER.md) -- making testing-schedule protocols, and what Save does when you change an existing one (phase changes become a new protocol; the original is never rewritten).
 - [Tracking Sheets](docs/TRACKING_SHEETS.md) -- importing the lab's tracking workbooks from a button, choosing between duplicate files, creating a new cohort sheet.
-- Tissue analyses -- MouseBrain's analysis outputs (measurements, figures, `registry.json` provenance) are mirrored into `<mousedb_root>/exports/Tissue/<analysis>` and `figures/<analysis>` by `mousedb import-analyses` (daily where scheduled); `exports/ANALYSES_MANIFEST.json` and the MouseReach Video Processing Progress tab show one line per analysis. See "How tissue analysis outputs get here" in [MouseReach Video Processing Progress](docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md).
+- Tissue analyses -- MouseBrain's analysis outputs (measurements, figures, `registry.json` provenance) are mirrored into `<mousedb_root>/exports/Tissue/<analysis>` and `figures/<analysis>` by `mousedb import-analyses` (where a lab schedules it); `exports/ANALYSES_MANIFEST.json` and the MouseReach Video Processing Progress tab show one line per analysis. See "How tissue analysis outputs get here" in [MouseReach Video Processing Progress](docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md).
 - `mousedb config --show` -- every machine-specific location (database, snapshot, pipeline folders, sheets folder, lab name) and where each value came from. Nothing lab-specific is in the source; everything is set once per machine with `mousedb config --machine --set <key> <value>` (shared by every login) or `mousedb config --set <key> <value>` (just you).
