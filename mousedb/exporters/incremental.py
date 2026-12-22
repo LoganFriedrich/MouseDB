@@ -82,11 +82,24 @@ THE LEDGER
 ``<exports>/Behavior/All_Cohorts/.export_units.json`` records, per cohort, its fingerprint,
 its per-video hashes, what it contributed to the manifest, the dictionaries
 and the exclusions report, and the size and time of each file it wrote; and,
-per combined file, where each cohort starts in it. It is written only after
-the files are in place, and through a temporary file, so a run that stops
-part way leaves the old ledger, whose recorded file sizes and times no longer
-match the files that were replaced -- those cohorts are rebuilt next time.
-Delete it to force a full rebuild (nothing else is lost).
+per combined file, where each cohort starts in it. A cohort is recorded only
+after its files are in place, and the ledger is saved through a temporary
+file after EACH rebuilt cohort (odc_reaches._Incremental.checkpoint says why
+and what a ledger saved part way may hold), then once more, whole, at the end.
+So a run that is ended part way keeps the cohorts it finished; a cohort whose
+files were being replaced when it ended is either not in the ledger or is
+recorded with sizes and times that no longer match, and is rebuilt next time;
+and a combined file older than its cohort files has no record, so it is
+written again. Delete the ledger to force a full rebuild (nothing else is
+lost).
+
+ONE FILE THAT CANNOT BE REPLACED
+--------------------------------
+A finished file is renamed onto its final name; Windows refuses while another
+program has that file open. The rename is tried again for two minutes
+(exporters.placing). If it is still refused, the cohort the file belongs to
+fails (it is reported, left out of the ledger, rebuilt next time) and every
+other cohort, the combined files and the ledger are written as usual.
 
 THE CHECK THAT THIS IS SAFE
 ---------------------------
@@ -332,7 +345,8 @@ def save_ledger(out_dir: Path, ledger: dict) -> None:
     f = Path(out_dir) / LEDGER_NAME
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps(ledger, indent=0, default=str), encoding="utf-8")
-    tmp.replace(f)
+    from .placing import replace_file
+    replace_file(tmp, f)           # a refused rename is tried again (placing)
 
 
 def drop_ledger(out_dir: Path) -> Optional[str]:
@@ -384,7 +398,8 @@ def copy_if_changed(src: Path, target: Path, compare_below: int = 64 * 1024 * 10
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     shutil.copyfile(src, tmp)
-    tmp.replace(target)
+    from .placing import replace_file
+    replace_file(tmp, target)      # a refused rename is tried again (placing)
     return True
 
 

@@ -982,7 +982,8 @@ def _write(df: pd.DataFrame, rows: List[dict], data: Path,
     rows = csv_safety.make_rows_safe(rows)
     tmp = data.with_name(data.name + ".tmp")
     df.to_csv(tmp, index=False)
-    tmp.replace(data)
+    from .placing import replace_file
+    replace_file(tmp, data)        # a refused rename is tried again (placing)
     if dictionary is not None:
         dd.write_rows(rows, dictionary)
     return rows
@@ -1365,6 +1366,72 @@ class _Incremental:
         self.failed_ids.add(cid)
         self.records.pop(cid, None)
 
+    def _stamp_files(self, cid: str) -> None:
+        """Record the size and time of each file of ``cid`` now in place."""
+        from . import incremental
+        rec = self.records.get(cid)
+        if rec is None:
+            return
+        label = cohort_label(cid)
+        rec["files"] = {}
+        for kind in layout.REACH_KINDS:
+            f = layout.cohort_file(self.final_dir, kind, cid, label)
+            if f.is_file():
+                rec["files"][layout.key(self.final_dir, f)] = incremental.stamp(f)
+
+    def checkpoint(self, cid: str) -> Optional[str]:
+        """Save the ledger now, with ``cid`` (just rebuilt, its files in place)
+        recorded. Returns a line to report when it could not be saved, else None.
+
+        WHY: the ledger used to be saved once, at the very end. A run that was
+        ended before that -- the task's time limit, a restart of the computer,
+        one refused file -- left no record of the cohorts it HAD finished, so
+        the next night rebuilt them all again and ran out of time again; a
+        rebuild that needs more than one night could never complete. Saved
+        after every cohort, each night keeps what it finished and the next
+        night does only the rest.
+
+        What a ledger saved part way holds, and why each part is safe to act on:
+          * every cohort rebuilt so far this run, as finish() would record it;
+          * the previous ledger's record of every other cohort (not reached
+            yet, or kept): still judged next time by its fingerprint and by
+            the size and time of its files, exactly as before;
+          * the previous ledger's record of a combined file ONLY for a project
+            none of whose cohorts was rebuilt or failed so far. A project that
+            was touched has its combined file rewritten later in this run; if
+            the run ends first, that file is older than the cohort files, and
+            with no record of it the next run writes it whole.
+        A cohort that failed is in no ledger. When the exporter's code changed
+        (a full rebuild), nothing of the previous ledger is carried over."""
+        from . import incremental
+        if not self.enabled or cid in self.failed_ids or cid not in self.records:
+            return None
+        self._stamp_files(cid)
+        carried = {} if self.why_full else dict(self.old.get("cohorts") or {})
+        touched = {layout.project_of(c) for c in set(self.rebuilt_ids) | self.failed_ids}
+        combined = {}
+        if not self.why_full:
+            for name, rec in (self.old.get("combined") or {}).items():
+                project = Path(name).parent.name
+                if project not in touched:
+                    combined[name] = rec
+        cohorts = {c: r for c, r in carried.items() if c not in self.failed_ids}
+        cohorts.update({c: r for c, r in self.records.items()
+                        if c not in self.failed_ids and r.get("files")})
+        ledger = {"format": incremental.LEDGER_FORMAT, "code": self.code,
+                  "saved_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                  "part_way": True, "cohorts": cohorts, "combined": combined}
+        try:
+            incremental.save_ledger(self.final_dir, ledger)
+        except Exception as e:
+            # Not a failure of the cohort: its files are in place. The ledger
+            # on disk is then an older one, whose sizes and times no longer
+            # match this cohort's files, so the next run rebuilds it.
+            return ("the export ledger could not be saved after %s (%s: %s); if this run "
+                    "does not reach its end, the next one rebuilds that cohort"
+                    % (cid, type(e).__name__, e))
+        return None
+
     def rebuilt_cohorts(self) -> List[str]:
         return [c for c in self.rebuilt_ids if c not in self.failed_ids]
 
@@ -1415,15 +1482,7 @@ class _Incremental:
         if not self.enabled:
             return
         for cid in self.rebuilt_cohorts():
-            rec = self.records.get(cid)
-            if rec is None:
-                continue
-            label = cohort_label(cid)
-            rec["files"] = {}
-            for kind in layout.REACH_KINDS:
-                f = layout.cohort_file(self.final_dir, kind, cid, label)
-                if f.is_file():
-                    rec["files"][layout.key(self.final_dir, f)] = incremental.stamp(f)
+            self._stamp_files(cid)
         # A combined file that failed is not in combined_records (combine_all
         # leaves it out), so it is written whole next time.
         combined = dict(self.kept_combined)
@@ -1466,6 +1525,83 @@ class _Incremental:
             if problem:
                 manifest["problems"].append(problem)
                 manifest.setdefault("failures", []).append(problem)
+
+
+class CohortNotPlaced(RuntimeError):
+    """A cohort's finished files could not all be put under their final names.
+    The message is the line a person reads in MANIFEST.json and the job's log."""
+
+
+def _staged_cohort_files(write_dir: Path, cohort_id: str, label: str) -> Dict[str, Path]:
+    return {kind: layout.cohort_file(write_dir, kind, cohort_id, label)
+            for kind in layout.REACH_KINDS}
+
+
+def _discard_staged(write_dir: Path, cohort_id: str) -> None:
+    """Remove what is left of one cohort in the staging folder. Never raises:
+    the staging folder is emptied at the start of every run anyway."""
+    try:
+        label = cohort_label(cohort_id)
+        for f in _staged_cohort_files(write_dir, cohort_id, label).values():
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def _place_cohort(write_dir: Path, final_dir: Path, cohort_id: str, label: str,
+                  analysis_only: bool = False) -> None:
+    """Copy one cohort's finished files from the staging folder onto their final
+    names, then remove them from the staging folder.
+
+    WHY PER COHORT, AS EACH IS FINISHED. Every cohort's files used to be copied
+    in one pass at the end of the run. One file that could not be renamed (open
+    in another program) then raised out of the whole export: the cohorts after
+    it were never copied, the combined files and the ledger were never written,
+    and the night's hours of building were done again the next night. Placed
+    one cohort at a time, a file that stays refused after the retries
+    (exporters.placing: five more tries over two minutes) fails THIS cohort
+    only -- CohortNotPlaced, which export() reports as a failure of the cohort
+    -- and every other cohort, the combined files and the ledger carry on. The
+    cohort that failed is in no ledger, so the next export builds it again.
+
+    A file of a kind this build did not write (the sessions file, when every
+    reach of the cohort was left out of the analysis files) would otherwise
+    stay from an earlier run and claim sessions that are not there: it is
+    archived, never deleted. (write_cohort checks for this too, but it looks in
+    the staging folder, where an earlier run's file never is.)"""
+    from .incremental import copy_if_changed
+    staged = _staged_cohort_files(write_dir, cohort_id, label)
+    try:
+        for kind, f in staged.items():
+            if not f.is_file():
+                continue
+            target = layout.cohort_file(final_dir, kind, cohort_id, label)
+            try:
+                copy_if_changed(f, target)
+            except OSError as e:
+                raise CohortNotPlaced(
+                    "%s could not be put in place (%s: %s). It was tried again for two "
+                    "minutes; another program has the file open. This cohort's files are "
+                    "partly the previous ones until the next export, which builds the "
+                    "cohort again; every other cohort was written as usual"
+                    % (layout.key(final_dir, target), type(e).__name__, e)) from e
+        if not analysis_only:
+            stale = [layout.key(final_dir, layout.cohort_file(final_dir, kind, cohort_id, label))
+                     for kind, f in staged.items()
+                     if not f.is_file()
+                     and layout.cohort_file(final_dir, kind, cohort_id, label).is_file()]
+            if stale:
+                try:
+                    archive_old_names(final_dir, stale, "not_written_this_run")
+                except OSError as e:
+                    raise CohortNotPlaced(
+                        "%s: an old file this run did not rewrite could not be moved to the "
+                        "archive (%s: %s)" % (cohort_id, type(e).__name__, e)) from e
+    finally:
+        _discard_staged(write_dir, cohort_id)
 
 
 def export(snapshot_dir: Path, out_dir: Path, cohorts: Optional[List[str]] = None,
@@ -1561,9 +1697,19 @@ def export(snapshot_dir: Path, out_dir: Path, cohorts: Optional[List[str]] = Non
                                             analysis_only=analysis_only,
                                             session_sources=sources)
                 del df
+                # ONE COHORT AT A TIME INTO PLACE (_place_cohort says why): its
+                # finished files go from the staging folder onto their final
+                # names now, not with every other cohort's at the end of the run.
+                if write_dir != final_dir:
+                    _place_cohort(write_dir, final_dir, cid, label, analysis_only)
                 # As it reads back from the ledger: a rebuilt cohort and a kept
                 # one then contribute exactly the same values (incremental.normalized).
                 entry = inc.rebuilt(cid, entry, exclusions.notes[notes_before:])
+                # ... and the ledger is saved with it, so a run that is ended
+                # later keeps this cohort (_Incremental.checkpoint says why).
+                unsaved = inc.checkpoint(cid)
+                if unsaved:
+                    manifest.setdefault("run_notes", []).append(unsaved)
             exclusion_report.extend(entry.pop("_exclusion_report", []) or [])
             for key, store in (("_analysis_dictionary", analysis_dict),
                                ("_sessions_dictionary", sessions_dict)):
@@ -1594,10 +1740,17 @@ def export(snapshot_dir: Path, out_dir: Path, cohorts: Optional[List[str]] = Non
                     "dictionary": "sessions_analysis_DATA_DICTIONARY.csv"}
         except Exception as e:
             msg = "ODC_reaches_%s: %s: %s" % (cid, type(e).__name__, e)
+            if isinstance(e, CohortNotPlaced):
+                msg = "ODC_reaches_%s: %s" % (cid, e)
             manifest["problems"].append(msg)
             manifest.setdefault("failures", []).append(msg)
             build_failed.add(cid)
             inc.failed(cid)
+            # THIS cohort failed; every other cohort carries on. Whatever of
+            # it is still in the staging folder is removed, so the copy of the
+            # shared files below cannot put half a cohort in place.
+            if write_dir != final_dir:
+                _discard_staged(write_dir, cid)
 
     # One dictionary for every analysis file of each kind. Their columns do not
     # vary by cohort, so thirteen copies under thirteen names would be thirteen
@@ -1703,34 +1856,29 @@ def export(snapshot_dir: Path, out_dir: Path, cohorts: Optional[List[str]] = Non
     if write_dir != final_dir:
         from .incremental import copy_if_changed
         final_dir.mkdir(parents=True, exist_ok=True)
-        # Each file through a temporary name; a small file that already holds
-        # exactly these bytes is left alone, so its time does not change and
-        # the limited exports cut from it are not remade for nothing.
+        # The files every cohort shares (the dictionaries, the exclusions
+        # report); each cohort's own files went into place as it was finished
+        # (_place_cohort) and are no longer in the staging folder. Each file
+        # through a temporary name; a small file that already holds exactly
+        # these bytes is left alone, so its time does not change and the
+        # limited exports cut from it are not remade for nothing.
+        #
+        # One file at a time, and a refusal that outlasts the retries
+        # (placing) is a failure of THAT file, never of the run: raised out of
+        # here it used to end the export before the combined files and the
+        # ledger, so one open dictionary cost the whole night's work.
         for f in sorted(write_dir.rglob("*.csv")):
-            copy_if_changed(f, final_dir / f.relative_to(write_dir))
-
-    # A rebuilt cohort's files are exactly the ones this run wrote. A file of a
-    # kind it did not write this time -- its sessions file, when every reach of
-    # the cohort was left out of the analysis files -- would otherwise stay
-    # from an earlier run and claim sessions that are not there. Archived,
-    # never deleted. (write_cohort checks for this too, but it looks in the
-    # staging folder, where an earlier run's file never is.)
-    if not analysis_only:
-        for cid in inc.rebuilt_cohorts():
-            label = cohort_label(cid)
-            stale = [layout.key(final_dir, layout.cohort_file(final_dir, kind, cid, label))
-                     for kind in layout.REACH_KINDS
-                     if layout.cohort_file(final_dir, kind, cid, label).is_file()
-                     and not layout.cohort_file(write_dir, kind, cid, label).is_file()]
-            if stale:
-                try:
-                    archive_old_names(final_dir, stale, "not_written_this_run")
-                except OSError as e:
-                    msg = ("%s: an old file this run did not rewrite could not be moved to the "
-                           "archive (%s: %s)" % (cid, type(e).__name__, e))
-                    manifest["problems"].append(msg)
-                    manifest.setdefault("failures", []).append(msg)
-                    inc.failed(cid)
+            rel = f.relative_to(write_dir)
+            if rel.parts[0].startswith("_"):
+                continue                # the combined files' own staging
+            try:
+                copy_if_changed(f, final_dir / rel)
+            except OSError as e:
+                msg = ("%s could not be put in place (%s: %s) -- close any program that "
+                       "has it open; the file there is the previous one, and the next "
+                       "export writes it again" % (rel.as_posix(), type(e).__name__, e))
+                manifest["problems"].append(msg)
+                manifest.setdefault("failures", []).append(msg)
 
     # A cohort that has no reaches any more keeps no reach files. WHY: files
     # are written only for cohorts with reaches, so a cohort whose reaches all

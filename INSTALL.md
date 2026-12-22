@@ -722,7 +722,19 @@ Two separate mechanisms deal with that, and it is worth knowing which is which:
   window (`--retry-minutes`, default 25) + the refresh that succeeds + the
   wait for another refresh of the current exports (15 minutes, fixed) + the
   exports and the census. If that does not fit, lower `--lock-wait-minutes` or
-  raise the limit. (The default lock wait leaves room for those 15 minutes; if you set `--lock-wait-minutes` yourself, leave room for them too.) While the refresh pauses between retries it keeps the lock,
+  raise the limit. The exports are the part that varies: a night on which no
+  cohort changed takes minutes, a night after an install of new code (or
+  after MouseReach analyzed many videos again) rebuilds every cohort, which is
+  hours when the lab holds millions of reaches. Measure it on your own data
+  (the job's log gives the start; `MANIFEST.json` gives the end) and set the
+  limit above the full rebuild. A limit that is too short no longer loses the
+  night's work -- the cohorts an ended run finished are kept and the next
+  night does the rest (MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md, "A run that is
+  ended before it finishes") -- but the task is listed as failed for that
+  night and the combined files and `MANIFEST.json` are a night late. The limit
+  is the task's own setting (Task Scheduler > the task > Settings > "Stop the
+  task if it runs longer than"; `schtasks /query /tn "<task>" /xml` shows it
+  as `ExecutionTimeLimit`, for example `PT10H`). (The default lock wait leaves room for those 15 minutes; if you set `--lock-wait-minutes` yourself, leave room for them too.) While the refresh pauses between retries it keeps the lock,
   so another mousedb job waiting behind it may give up after 30 minutes with
   no sign of progress ("may be hung"); that only happens while another program
   keeps the database locked, which would refuse that job's own work anyway.

@@ -181,7 +181,8 @@ def _place(local: Path, final: Path) -> None:
     final.parent.mkdir(parents=True, exist_ok=True)
     tmp = final.with_name(final.name + ".tmp")
     shutil.copyfile(local, tmp)
-    tmp.replace(final)
+    from .placing import replace_file
+    replace_file(tmp, final)       # a refused rename is tried again (placing)
 
 
 # The phase columns of the two all-cohort tables (reach_data.csv,
@@ -464,6 +465,18 @@ def _odc_reaches_csvs(snapshot_dir: Path, out_dir: Path, manifest: dict,
             "written then were kept" % old.get("saved_at", "the last full export"))
         return
     part = {"files": {}, "problems": [], "notes": []}
+    # The files are about to change, so the record that says "nothing has
+    # changed since these were written" goes NOW, not at the end. WHY: each
+    # cohort's files are put in place as soon as they are built; a run ended
+    # part way (the task's time limit, a restart) then left the old record
+    # beside files it no longer described, and a later night whose inputs
+    # matched that record again would have skipped the export and kept them.
+    # A refusal here is reported at the end, by the branch below, if the run
+    # also fails; a run that succeeds overwrites the record.
+    try:
+        sig_file.unlink()
+    except OSError:
+        pass
     # Its own staging folder: the top of the staging folder also holds
     # reach_data.csv and manual_scores.csv, which the per-reach export copies
     # every *.csv of into the exports folder -- it copied those two again.

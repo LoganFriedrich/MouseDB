@@ -43,6 +43,7 @@ column will see it.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Tuple
 
 # Characters with a plain-ASCII meaning. Replaced by that meaning rather than
@@ -78,6 +79,24 @@ def _is_number(text: str) -> bool:
         return False
 
 
+# Anything safe_cell would replace, collapse or trim, in one search: a character
+# outside printable ASCII, a double quote, a comma (data cells only), two spaces
+# in a row, a space at either end, or a leading = + @. A leading "-" is not
+# here: whether it needs the apostrophe depends on the text being a number.
+#
+# WHY: nearly every cell of an export is a plain number or a plain word that
+# safe_cell returns exactly as it came, and it used to find that out by walking
+# the text character by character in Python -- about three quarters of the
+# whole time a cohort's files took to write (measured on a 40,000-reach cohort),
+# and the nightly export ran past its time limit. One search by the regular
+# expression engine answers "is there anything to do?" first; only a cell that
+# has something to do takes the full path below. The result is the same text
+# for every value (tests/test_csv_safety_fast_path_changes_nothing.py compares
+# the two paths cell by cell).
+_NEEDS_WORK_DATA = re.compile(r'[^\x20-\x7e]|[",]|  |\A[ =+@]| \Z')
+_NEEDS_WORK_PROSE = re.compile(r'[^\x20-\x7e]|"|  |\A[ =+@]| \Z')
+
+
 def safe_cell(value, allow_comma: bool = False) -> str:
     """One value, safe to write into a CSV. Returns a string.
 
@@ -86,6 +105,17 @@ def safe_cell(value, allow_comma: bool = False) -> str:
     if value is None:
         return ""
     text = str(value)
+    if not (_NEEDS_WORK_PROSE if allow_comma else _NEEDS_WORK_DATA).search(text):
+        # Nothing to replace, collapse or trim. What is left of the full path
+        # is its last rule: a leading "-" that is not a number.
+        if text[:1] == "-" and not _is_number(text):
+            return "'" + text
+        return text
+    return _safe_text(text, allow_comma)
+
+
+def _safe_text(text: str, allow_comma: bool = False) -> str:
+    """The full path of safe_cell, for text that has something to change."""
     for char, plain in ASCII_FOR.items():
         if char in text:
             text = text.replace(char, plain)
@@ -119,25 +149,40 @@ def substitutions(frame, allow_comma: bool = False) -> Dict[str, List[str]]:
         series = frame[column]
         if series.dtype != object:
             continue
-        text = series.dropna().astype(str)
-        if text.empty:
+        # Each question below is "does ANY value of the column contain ...",
+        # so it is asked of the column's distinct values, joined into one
+        # text, instead of every cell in turn (the cell-by-cell walk in Python
+        # was a third of the time a cohort's files took to write). The joining
+        # character (NUL) is none of the characters asked about. A column
+        # whose values cannot be told apart this way (not hashable) is walked
+        # as before.
+        try:
+            distinct = {str(v) for v in series.dropna().unique()}
+        except TypeError:
+            distinct = set(series.dropna().astype(str))
+        if not distinct:
             continue
+        blob = "\x00".join(distinct)
         reasons = []
-        if not allow_comma and text.str.contains(",", regex=False).any():
+        if not allow_comma and "," in blob:
             reasons.append("commas in this column's values were replaced with "
                            "semicolons so that the file cannot be split wrongly "
                            "by a reader that splits on commas")
-        if text.str.contains('"', regex=False).any():
+        if '"' in blob:
             reasons.append("double quotes were replaced with single quotes")
-        if text.str.contains(r"[\n\r\t]", regex=True).any():
+        if _LINE_BREAK_OR_TAB.search(blob):
             reasons.append("line breaks and tabs within values were replaced "
                            "with single spaces")
-        if text.map(lambda v: any(ord(c) > 126 for c in v)).any():
+        if _ABOVE_ASCII.search(blob):
             reasons.append("characters outside plain ASCII were replaced with "
                            "their ASCII equivalent")
         if reasons:
             changed[column] = reasons
     return changed
+
+
+_LINE_BREAK_OR_TAB = re.compile(r"[\n\r\t]")
+_ABOVE_ASCII = re.compile(r"[^\x00-\x7e]")
 
 
 def make_frame_safe(frame, allow_comma: bool = False):

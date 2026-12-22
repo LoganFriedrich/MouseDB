@@ -588,9 +588,36 @@ not rebuilt from nothing every night. What happens, in plain words:
 5. **A file changed or deleted by hand** is noticed (its size or time is not
    what was written) and that cohort is rewritten.
 
+6. **A file that is open in another program.** Windows will not let a file be
+   replaced while another program has it open (Excel, a viewer, a backup that
+   is reading it). mousedb tries again, five more times over two minutes;
+   almost every hold is over by then and nothing shows. If the file is still
+   held, **only that cohort fails**: `MANIFEST.json` lists it under `failures`
+   ("... could not be put in place ... It was tried again for two minutes;
+   another program has the file open ...") and under `incremental` >
+   `cohorts_failed`, the job reports itself as failed (`complete` is false),
+   and every other cohort, every combined file and the dictionaries are
+   written as usual. Until the next run that cohort's folder may hold some
+   files from this run and some from the one before. What to do: close the
+   file. The next nightly run, or **Refresh exports now**, builds that one
+   cohort again and nothing else. A dictionary or `analysis_EXCLUSIONS.csv`
+   held open is reported the same way, by its own name, and costs no cohort.
+7. **A run that is ended before it finishes** (the scheduled task's time
+   limit, a restart of the computer, End in Task Scheduler). Each cohort's
+   files go into place as soon as that cohort is built, and the record
+   (`.export_units.json`) is saved after each one. So the cohorts an ended run
+   finished are kept, and the next run builds only the ones it did not reach,
+   then writes the combined files and `MANIFEST.json`. A rebuild too long for
+   one night (the first night after an install, with a large backlog) is
+   finished over two nights instead of starting from nothing every night.
+   Until that next run finishes, `MANIFEST.json` is the one from the last run
+   that reached its end, so its time is older than some of the files; and the
+   job is listed as failed for the night it was ended.
+
 The result is the same, byte for byte, as rebuilding everything: that is
-checked by the test suite for every kind of change above, and can be checked
-on real data with `mousedb export-incremental-check` (see INSTALL.md).
+checked by the test suite for every kind of change above -- and for a held
+file and an ended run -- and can be checked on real data with
+`mousedb export-incremental-check` (see INSTALL.md).
 
 `MANIFEST.json` says what happened under `incremental`: `mode` (`incremental`
 or `full`, and `why_full`), `at` (when), `cohorts_rewritten` (each with `why`

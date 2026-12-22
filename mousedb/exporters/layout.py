@@ -286,7 +286,8 @@ def combine(root: Path, kind: str, project: str, staging: Optional[Path] = None,
                 rows += len(chunk)
     if not prefix and staging:
         shutil.copyfile(write_to, tmp)
-    tmp.replace(final)
+    from .placing import replace_file
+    replace_file(tmp, final)       # a refused rename is tried again (placing)
     entry = {"rows": rows, "columns": len(columns),
              "cohorts": [f.parent.name for f in sources],
              "note": "every %s cohort's %s file, one after the other" % (project, kind)}

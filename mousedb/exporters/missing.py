@@ -63,8 +63,29 @@ def fill(series: pd.Series, reason: str) -> pd.Series:
     Returns text, because a column that mixes numbers with a reason is text whether or
     not we admit it, and admitting it keeps the written file honest about its own type.
     """
-    out = series.astype("object").where(~series.map(is_blank), reason)
+    out = series.astype("object").where(~blank_mask(series), reason)
     return out.astype("object")
+
+
+def blank_mask(series: pd.Series) -> pd.Series:
+    """is_blank for every cell of ``series``, as a boolean Series.
+
+    WHY not ``series.map(is_blank)``: that calls is_blank once per cell, and a
+    cohort's complete record is hundreds of columns by tens of thousands of
+    rows -- millions of Python calls to learn what the column's few distinct
+    values already say. Here an absent cell (None, NaN, NA) is found by pandas
+    in one pass, and is_blank is asked only of each DISTINCT value that is
+    left. The answer per cell is the same, because is_blank depends on nothing
+    but the value. A column whose values cannot be told apart this way (not
+    hashable) is walked cell by cell as before."""
+    try:
+        blanks = [v for v in series.dropna().unique() if is_blank(v)]
+        mask = series.isna()
+        if blanks:
+            mask = mask | series.isin(blanks)
+        return mask
+    except Exception:
+        return series.map(is_blank)
 
 
 def fill_frame(frame: pd.DataFrame, reasons: dict, default: str = NOT_RECORDED) -> pd.DataFrame:
