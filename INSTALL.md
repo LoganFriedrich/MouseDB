@@ -403,11 +403,18 @@ the entry.
 
 ## Updating
 
-If you modify the package code:
-```bash
-# No reinstall needed - it's installed in editable mode (-e)
-# Just restart Python/GUI to pick up changes
-```
+How new code reaches a computer depends on what the environment's install
+points at (`python -c "import mousedb; print(mousedb.__file__)"` shows it):
+
+- **It points at the git checkout** (you ran `pip install -e <repo>` in the
+  checkout, as in "Quick Setup"). Pulling or editing the code is the update:
+  no reinstall, just restart Python and the windows.
+- **It points at a separate runtime copy** (a second, non-git folder the
+  processing machine runs from, so that scheduled jobs never run half-edited
+  code). Editing or pulling the checkout changes NOTHING that runs. The
+  runtime copy has to be refreshed from git (a deploy): the steps, and how to
+  go back, are in docs/MAINTAINING.md, "How do I deploy a change, and how do
+  I go back?".
 
 **After installing new code, close and reopen every open MouseDB window**
 (every person logged in to that computer). A window keeps the code it was
@@ -587,12 +594,18 @@ from what they imported, then the bench check, which reads the snapshot):
 
 | job | command | cadence | what it does |
 |---|---|---|---|
+| day-summary fill (optional) | `python -m mousedb.cohort_tools.fill_summaries` | daily, before the sheet import | writes the day summaries into the tracking workbooks of cohorts still being tested, from the scores people typed (docs/TRACKING_SHEETS.md, "The day summaries are filled for you"). The only job that writes into a workbook; it writes nothing unless `sheet_versions_dir` is set for the login it runs under |
 | sheet import | `python -m mousedb.sheet_sync import --triggered-by scheduled` | daily | imports the tracking workbooks (they are filled in by hand, so more often only adds load) |
 | reach import | `python -m mousedb.import_reaches` | daily | pulls new or changed MouseReach `*_features.json` results into `reach_data`, then re-derives the test-phase labels of every cohort a new video touched, writing only the rows whose label changes. Also records every pellet of each video in `video_pellets`, so the exports can tell how many pellets a tray presented, and the session itself in `video_sessions`, so a tray with no reach still gets its row in the sessions files. Saves its ledger every few minutes while it runs, so a run stopped by the time limit and restarted carries on where it stopped (docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md, "A stopped import carries on") |
-| brain import | `python -m mousedb.cli import-brains --all` | daily | pulls BrainGlobe region counts, calibration runs and eLife group counts from MouseBrain's `3D_Cleared/2_Data_Summary` into the brain tables; a recounted brain's counts replace its old ones. Exits 1, with a last line starting `[FAIL]` that names what was left out, when any brain (or the calibration runs) did not land, or when it gave up waiting for the database. A brain the database refuses keeps this job failing every night until the cause is fixed -- that is on purpose |
-| analysis import | `python -m mousedb.import_analyses` | daily | mirrors MouseBrain's analysis registry (exports, figures, logs, provenance) into the mousedb folders and writes `exports/ANALYSES_MANIFEST.json` |
+| brain import (optional) | `python -m mousedb.cli import-brains --all` | daily, where a lab wants it | pulls BrainGlobe region counts, calibration runs and eLife group counts from MouseBrain's `3D_Cleared/2_Data_Summary` into the brain tables; a recounted brain's counts replace its old ones. Exits 1, with a last line starting `[FAIL]` that names what was left out, when any brain (or the calibration runs) did not land, or when it gave up waiting for the database. A brain the database refuses keeps this job failing every night until the cause is fixed -- that is on purpose |
+| analysis import (optional) | `python -m mousedb.import_analyses` | daily, where a lab wants it | mirrors MouseBrain's analysis registry (exports, figures, logs, provenance) into the mousedb folders and writes `exports/ANALYSES_MANIFEST.json` |
 | snapshot | `python -m mousedb.exporters.refresh_snapshot` | daily | takes the parquet snapshot of the database (all tables written aside first, then put in place together as one numbered generation -- see "The snapshot is replaced in one piece" below) and rewrites `exports/Behavior/All_Cohorts/` (one folder per project, one per cohort inside it, and a combined file per kind per project), including the per-cohort `ODC_sessions_*.csv` (those read the database, which a successful snapshot has just shown to be readable; `MANIFEST.json` says whether they were refreshed); then, only when those exports are complete, remakes every saved limited export not marked "not nightly" (docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md, "Limited exports"; one that cannot be made also makes the job exit 1); then retakes the pipeline census the MouseReach Video Processing Progress tab shows (`--skip-census` to leave it), and, when the census was retaken, brings the database's record of failed recordings up to date from it (`Failed recordings imported: ...`) and rewrites `exports/Behavior/Sessions_Without_Video/missing_session_videos.csv` (`List of sessions without a video written: ...`) -- a failure of these last three prints `[FAIL]` but does not change the exit code. Exits 1 with a `[FAIL]` line when the snapshot or the exports could not be written, or the exports came out incomplete. `--lock-wait-minutes` (default 165) is how long it waits behind another mousedb job |
 | bench-sheet check | `python -m mousedb.bench_scan` | daily | REPORTS only: finds never-reviewed pellets where the hand score and the pipeline disagree and writes the worklist to `logs/never_reviewed_worklist.json` under `mousedb_root` (`--out` to put it elsewhere). It sends nothing to review. Do not schedule it with `--route`: MouseReach now compares each video with its hand scores BEFORE filing it, so disagreements go to review on their own, and a scheduled `--route` would send finished, filed videos back to the review queue (and so out of the database). `--route` is for a deliberate run by hand only |
+| weekly page (optional) | `python -m mousedb.weekly_report` | weekly | writes the MouseReach Video Processing Progress page into `<mousedb_root>/reports/MouseReach_Video_Processing_Progress/` (docs/MOUSEREACH_VIDEO_PROCESSING_PROGRESS.md, "The weekly page: the answer already written down"). It measures nothing new: it reads the hand scores, the pipeline census and the status report, and writes only that folder |
+
+The jobs marked optional can be left out. A lab that does not want tissue data pulled automatically leaves the brain import and the analysis import unregistered or disabled; a job found disabled in the scheduler is to be taken as switched off on purpose, not as broken. Note that **Update the database now** (`mousedb update`) runs the brain and analysis pulls as two of its steps whether or not those jobs are scheduled; from a terminal, `mousedb update --skip analyses --skip brains` leaves them out.
+
+The real times, time limits and state of every job are in the scheduler. An ordered checklist for running, checking and repairing them is in docs/OPERATIONS.md.
 
 Cadence is a judgement about how fresh the data needs to be, not a fixed part of
 the design. Pick it from how long each job actually takes on YOUR corpus: they
