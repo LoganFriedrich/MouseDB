@@ -578,6 +578,13 @@ def _load_provenance(features_path: Path, video_name: str) -> dict:
 OUTCOME_FREE_TRAYS = ("E", "F")
 
 
+# The outcome a person gives a pellet that was never filmed or cannot be used
+# (MouseReach's "Problem with this video" button). Neither it nor any reach in
+# its frames is imported. WHY here: every count of pellets and reaches
+# downstream is a count of these rows, so one rule keeps all of them right.
+NOT_USABLE = 'no_pellet'
+
+
 def pellet_rows(data: dict, video_name: str, subject_id: str, now: str,
                 source_file: str) -> List[dict]:
     """One row per pellet (segment) of the video, whether or not it was reached for.
@@ -593,7 +600,7 @@ def pellet_rows(data: dict, video_name: str, subject_id: str, now: str,
         return []
     rows = []
     for seg in data.get('segments', []):
-        if seg.get('segment_num') is None:
+        if seg.get('segment_num') is None or seg.get('outcome') == NOT_USABLE:
             continue
         reaches = seg.get('reaches')
         rows.append({
@@ -696,6 +703,8 @@ def flatten(features_path: Path, subject_id: str, now: str,
     flag = session_flag_fields(data.get('session_flag'))
     rows = []
     for seg in data.get('segments', []):
+        if seg.get('outcome') == NOT_USABLE:
+            continue
         seg_ctx = {
             'segment_num': seg.get('segment_num'),
             'segment_outcome': seg.get('outcome'),
