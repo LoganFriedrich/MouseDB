@@ -169,7 +169,15 @@ def build(reaches: pd.DataFrame,
         # session in which the animal ignored some pellets would show an
         # inflated success rate (up to 100% where the truth was 5%). A session
         # is one video of one tray.
-        row["pellets_presented"] = PELLETS_PER_TRAY
+        # Presented is the tray's capacity, except where the pipeline found
+        # FEWER pellets in the video (it started late or ended early, or a
+        # person marked a pellet not usable): the animal was seen at that many
+        # pellets only, so that count is what was presented. No measured count
+        # (an easy or flat tray, a video with no per-pellet rows yet): the
+        # capacity, as before.
+        found = _value(group, "pellets_in_video")
+        presented = PELLETS_PER_TRAY if found is None else int(found)
+        row["pellets_presented"] = presented
         row["pellets_reached_for"] = (int(group["pellet_number"].nunique(dropna=True))
                                       if "pellet_number" in group.columns else None)
 
@@ -194,15 +202,20 @@ def build(reaches: pd.DataFrame,
         # scoring stream separately. They disagree sometimes; reporting one would
         # be choosing for the reader. Contacted = displaced + retrieved, and a
         # presented pellet that was not contacted was missed.
-        for stream, prefix in (("video", "video"), ("hand_scored", "manual")):
+        # The algorithm's are out of the pellets the video shows (presented,
+        # above). The hand scores are of the tray itself, which held its full
+        # number whatever the video shows (a tray with any other number of
+        # hand scores has these columns blanked, export_exclusions check 7).
+        for stream, prefix, whole in (("video", "video", presented),
+                                      ("hand_scored", "manual", PELLETS_PER_TRAY)):
             displaced = _value(group, "%s_displaced" % prefix)
             retrieved = _value(group, "%s_retrieved" % prefix)
             contacted = (None if displaced is None or retrieved is None
                          else displaced + retrieved)
-            missed = None if contacted is None else PELLETS_PER_TRAY - contacted
+            missed = None if contacted is None else whole - contacted
             for outcome, count in (("retrieved", retrieved), ("displaced", displaced),
                                    ("contacted", contacted), ("missed", missed)):
-                row["percent_%s_%s" % (outcome, stream)] = _rate(count, PELLETS_PER_TRAY)
+                row["percent_%s_%s" % (outcome, stream)] = _rate(count, whole)
 
         if metrics:
             row.update(sm.for_session(group, row, no_reach,
@@ -239,7 +252,7 @@ def build(reaches: pd.DataFrame,
                 out[name].map(lambda v: None if ar._blank(v) else v), errors="coerce")
             # Same number formatting as the reach file, from the same function:
             # a count of 13 must not read "13" there and "13.0" here.
-            out[name] = numbers.map(ar.write_number)
+            out[name] = ar.write_column(name, numbers)
 
     extra_rows, kin_columns = [], set()
     if metrics:
@@ -263,11 +276,14 @@ _DERIVED = {
         "counted the whole day, not one tray."),
     "pellets_presented": (
         "Pellets presented", "integer",
-        "How many pellets the tray held in this session: 20, the tray's capacity. "
-        "Every percentage in this file is out of this number."),
+        "How many pellets were presented in this session's video: 20, the tray's "
+        "capacity, or the number the pipeline found (pellets_in_video) where the "
+        "video shows fewer because the recording started late or ended early or a "
+        "pellet was marked not usable. The algorithm's percentages in this file are "
+        "out of this number; the hand-scored ones are out of the 20 the tray held."),
     "pellets_reached_for": (
         "Pellets reached for", "integer",
-        "How many of the tray's 20 pellets the animal reached for at least once in "
+        "How many of the tray's pellets the animal reached for at least once in "
         "this session: the number of different pellet numbers among this session's "
         "reaches. A pellet never reached for is not counted, so this is at most "
         "pellets_presented. It is not a denominator for any percentage here."
@@ -287,23 +303,28 @@ _DERIVED = {
 # The eight percentages: four outcomes, each from both scoring streams. Contacted
 # is displaced + retrieved; "missed" is every presented pellet not contacted --
 # untouched, in the words for a pellet. The columns keep the name percent_missed_*
-# (scripts read them by name); their dictionary text says untouched. All are out
-# of pellets_presented (20), never out of the pellets reached for.
+# (scripts read them by name); their dictionary text says untouched. The
+# algorithm's are out of pellets_presented, the hand-scored ones out of the
+# tray's 20; none is out of the pellets reached for.
 _OUTCOME_WORDS = {
     "retrieved": "scored as retrieved",
     "displaced": "scored as displaced (moved but not eaten)",
     "contacted": "contacted (displaced plus retrieved)",
-    "missed": "untouched (presented but not contacted: 20 minus contacted; the column keeps the name missed)",
+    "missed": "untouched (presented but not contacted: presented minus contacted; the column keeps the name missed)",
 }
 for _outcome, _words in _OUTCOME_WORDS.items():
-    for _stream, _title, _who in (("video", "algorithm", "by the algorithm from the video"),
-                                  ("hand_scored", "hand scored", "by hand from the tray")):
+    for _stream, _title, _who, _of in (
+            ("video", "algorithm", "by the algorithm from the video",
+             "the pellets presented in the video (pellets_presented: 20, or fewer "
+             "where the video shows fewer)"),
+            ("hand_scored", "hand scored", "by hand from the tray",
+             "the 20 pellets the tray held")):
         _DERIVED["percent_%s_%s" % (_outcome, _stream)] = (
             "Percent %s (%s)" % ("untouched" if _outcome == "missed" else _outcome, _title), "number",
-            "Pellets %s %s, as a percentage of the 20 pellets presented. NA when "
+            "Pellets %s %s, as a percentage of %s. NA when "
             "that stream has no score for this session. The two streams measure the "
             "same thing independently; where they differ, that difference is itself "
-            "the finding." % (_words, _who))
+            "the finding." % (_words, _who, _of))
 
 
 # What each column holds on the row of a tray with NO reach (module docstring).

@@ -607,7 +607,7 @@ def build(full: pd.DataFrame) -> Tuple[pd.DataFrame, List[dict]]:
         else:
             numbers = pd.to_numeric(
                 out[name].map(lambda v: None if _blank(v) else v), errors="coerce")
-            out[name] = numbers.map(write_number)
+            out[name] = write_column(name, numbers)
 
     # The final column list, not `order`: the session numbers are added after
     # it is built, and a column without a dictionary row is an undocumented
@@ -649,6 +649,29 @@ def write_number(value):
     if rounded != 0 and abs(rounded) < 1e-04:
         return 0
     return int(rounded) if rounded == int(rounded) else rounded
+
+
+# The eight percentages of pellets presented (analysis_sessions): four
+# outcomes, from the algorithm and from the hand scores.
+PERCENTS_OF_PRESENTED = frozenset("percent_%s_%s" % (o, s)
+                                  for o in ("retrieved", "displaced", "contacted", "missed")
+                                  for s in ("video", "hand_scored"))
+
+
+def write_column(name: str, numbers: pd.Series) -> pd.Series:
+    """A numeric column as it is written: every value through write_number.
+
+    A column's numbers are otherwise formatted together, so one fractional
+    value turns every whole number in it into "10.0". For most columns that is
+    how the files have always read. The percentages of pellets presented were
+    whole numbers in every session while each was out of 20; a session that
+    shows fewer pellets (12.5 percent of 16) must not change how every other
+    session's 10 is written, so those columns keep each cell's own form.
+    """
+    if name in PERCENTS_OF_PRESENTED:
+        return pd.Series([write_number(v) for v in numbers], index=numbers.index,
+                         dtype=object)
+    return numbers.map(write_number)
 
 
 def _summary_rows_by_name() -> Dict[str, dict]:

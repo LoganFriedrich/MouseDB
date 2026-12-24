@@ -337,7 +337,13 @@ def test_the_two_analysis_documents_write_a_number_the_same_way():
     """Same function, so a count cannot read 13 in one file and 13.0 in the other."""
     from mousedb.exporters import analysis_sessions as asess
     import inspect
-    assert "write_number" in inspect.getsource(asess.build)
+    from mousedb.exporters import analysis_reaches as ar
+    # Both builders write a numeric column through write_column, and every
+    # value it writes goes through write_number.
+    assert "ar.write_column" in inspect.getsource(asess.build)
+    assert "write_column" in inspect.getsource(ar.build)
+    assert inspect.getsource(ar.write_column).count("write_number(v)") == 1
+    assert "numbers.map(write_number)" in inspect.getsource(ar.write_column)
 
 
 def test_the_trackers_confidence_is_called_confidence():

@@ -5,6 +5,9 @@ for at least once, and every percentage divided by it. A session in which the
 animal ignored most pellets then showed an inflated success rate -- up to 100%
 where the truth was 5%. The count of pellets reached for is a useful number in
 its own right, so it is kept, under a name that says what it is.
+
+The one case in which presented is not 20 -- a video that shows fewer pellets
+-- is in test_short_sessions_are_kept_with_their_count.py.
 """
 import pandas as pd
 
@@ -65,4 +68,5 @@ def test_the_reach_file_carries_the_same_numbers_and_the_dictionary_says_what_th
         assert set(map(str, reaches[column])) == {str(s[column])}, column
     assert "20" in rows["pellets_presented"]["Description"]
     assert "not a denominator" in rows["pellets_reached_for"]["Description"]
-    assert "20 pellets presented" in rows["percent_contacted_video"]["Description"]
+    assert "pellets presented" in rows["percent_contacted_video"]["Description"]
+    assert "20 pellets the tray held" in rows["percent_contacted_hand_scored"]["Description"]
