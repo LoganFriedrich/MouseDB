@@ -2,21 +2,21 @@
 
 WHY THESE TESTS EXIST
 ---------------------
-The database holds reaches filed under the wrong animal, dated after the
-animal's death, and labeled with experiment phases that contradict the
-cohort's own injury dates. The measurements are sound; their labels are not.
-The importer cannot yet correct them, so the analysis exports leave them out,
-at the smallest scope that contains the problem, until the source is fixed --
-and the exclusion is recomputed on every export, so a fixed entry comes back
-on its own.
+The database holds reaches dated after the animal's death and labeled with
+experiment phases that contradict the cohort's own injury dates. The
+measurements are sound; their labels are not. The importer cannot yet correct
+them, so the analysis exports leave them out, at the smallest scope that
+contains the problem, until the source is fixed -- and the exclusion is
+recomputed on every export, so a fixed entry comes back on its own.
 
-Each check is chosen so that it does NOT rest on trusting hand-typed pellet
-scores: a disagreement is never evidence, only a near-perfect match with a
-DIFFERENT animal's scores is. These tests pin the thresholds, the scope (a
-contested video takes with it the video of the animal whose scores it matches,
-and no other video of its recording), the proven-death rule, the difference
-between "not checked" and "contradicted" for the phase labels, and the cohort
-being passed in rather than read off an animal id.
+No session is left out because of hand-typed pellet scores: neither a
+disagreement with them nor a near-perfect match with a DIFFERENT animal's
+scores, and a video name two recordings list is no reason either. These tests
+pin that, the thresholds of the one check that still reads the hand scores
+(the wrong tray's scores beside a video: columns blanked, session kept), the
+proven-death rule, the difference between "not checked" and "contradicted"
+for the phase labels, and the cohort being passed in rather than read off an
+animal id.
 """
 import sqlite3
 
@@ -75,28 +75,30 @@ def _mismatch(vec, keep):
     return out
 
 
-# ------------------------------------------------------------------ identity
+# ------------------------------------------------- hand scores decide nothing
 
-def test_a_video_that_matches_another_animal_is_left_out(tmp_path):
-    a, b = "CNT_01_01", "CNT_01_02"
+def test_a_video_that_matches_another_animal_is_exported_untouched(tmp_path):
+    """A near-perfect match with ANOTHER animal's hand scores, and a poor one
+    with its own, leaves nothing out and blanks nothing: the bench scores do
+    not decide whose video it is. Its recording's other videos are untouched
+    too."""
+    a, b, c = "CNT_01_01", "CNT_01_02", "CNT_01_03"
     true_b = _vector(1)
     snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b)],
+                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
+                             ("20260310_CNT0102_P1", b, DAY, "P", 1, _mismatch(true_b, 8)),
+                             ("20260310_CNT0103_P1", c, DAY, "P", 1, _vector(2))],
                      hand=[(a, DAY, "P", 1, _mismatch(true_b, 8)),
                            (b, DAY, "P", 1, true_b)])
-    ex = ee.compute(snap)
-    assert "20260310_CNT0101_P1" in ex.drop_videos
-    assert ex.drop_videos["20260310_CNT0101_P1"].startswith("identity")
-    assert b in ex.drop_videos["20260310_CNT0101_P1"]
-
-
-def test_a_video_that_matches_its_own_animal_is_kept(tmp_path):
-    a, b = "CNT_01_01", "CNT_01_02"
-    own = _vector(2)
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, own)],
-                     hand=[(a, DAY, "P", 1, own), (b, DAY, "P", 1, _vector(5))])
-    assert ee.compute(snap).drop_videos == {}
+    pipeline = tmp_path / "pipe"
+    pipeline.mkdir()
+    con = sqlite3.connect(pipeline / "watcher.db")
+    con.execute("CREATE TABLE collages (filename TEXT)")
+    con.execute("INSERT INTO collages VALUES (?)", ("20260310_CNT0101,CNT0102,CNT0103_P1.mkv",))
+    con.commit()
+    con.close()
+    ex = ee.compute(snap, pipeline_root=pipeline)
+    assert ex.drop_videos == {} and ex.blank_fields == {}
 
 
 def test_a_disagreement_with_the_hand_scores_alone_is_never_evidence(tmp_path):
@@ -120,129 +122,6 @@ def test_a_low_information_pattern_is_never_used(tmp_path):
     assert ee.compute(snap).drop_videos == {}
 
 
-def _one_recording(tmp_path, name):
-    pipeline = tmp_path / "pipe"
-    pipeline.mkdir()
-    con = sqlite3.connect(pipeline / "watcher.db")
-    con.execute("CREATE TABLE collages (filename TEXT)")
-    con.execute("INSERT INTO collages VALUES (?)", (name,))
-    con.commit()
-    con.close()
-    return pipeline
-
-
-def test_a_contested_video_does_not_take_its_recording_with_it(tmp_path):
-    """A video of the same recording that reproduces its OWN animal's scores
-    has shown it is rightly named, so a cagemate's mismatch does not take it."""
-    a, b, c = "CNT_01_01", "CNT_01_02", "CNT_01_03"
-    # seeds 6 and 7 give different patterns; 6 and 9 would not (7*6 and 7*9
-    # are both multiples of 3), and an identical cagemate pattern would make
-    # the match ambiguous -- which the guard is right to refuse
-    true_b = _vector(6)
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
-                             ("20260310_CNT0103_P1", c, DAY, "P", 1, _vector(7))],
-                     hand=[(a, DAY, "P", 1, _mismatch(true_b, 6)),
-                           (b, DAY, "P", 1, true_b),
-                           (c, DAY, "P", 1, _vector(7))])
-    ex = ee.compute(snap, pipeline_root=_one_recording(
-        tmp_path, "20260310_CNT0101,CNT0102,CNT0103_P1.mkv"))
-    assert ex.drop_videos["20260310_CNT0101_P1"].startswith("identity")
-    assert "20260310_CNT0103_P1" not in ex.drop_videos, "it matches its own hand scores"
-
-
-def test_another_video_of_a_contested_recording_must_match_its_own_scores(tmp_path):
-    """The recording's name list is in doubt, so its other videos are kept
-    only on their own evidence: one that agrees poorly with its own hand
-    scores, one with no hand scores and one with a pattern that says nothing
-    are left out, each with a reason; one that agrees stays; and a video of
-    the same day that is not from that recording is not touched."""
-    a, b, c, d, e, f, g = ("CNT_01_0%d" % i for i in range(1, 8))
-    # _vector has only three distinct patterns; six unrelated ones are needed
-    import random
-
-    def pattern(seed):
-        r = random.Random(seed)
-        return {p: r.randrange(3) for p in range(1, 21)}
-    true_b = pattern(2)
-    untouched = {p: 0 for p in range(1, 21)}
-    few = {p: v for p, v in pattern(9).items() if p <= 10}
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
-                             ("20260310_CNT0103_P1", c, DAY, "P", 1, pattern(7)),
-                             ("20260310_CNT0104_P1", d, DAY, "P", 1, pattern(8)),
-                             ("20260310_CNT0105_P1", e, DAY, "P", 1, pattern(10)),
-                             ("20260310_CNT0106_P1", f, DAY, "P", 1, few),
-                             ("20260310_CNT0107_P1", g, DAY, "P", 1, pattern(11))],
-                     hand=[(a, DAY, "P", 1, _mismatch(true_b, 6)),
-                           (b, DAY, "P", 1, true_b),
-                           (c, DAY, "P", 1, pattern(7)),
-                           (d, DAY, "P", 1, _mismatch(pattern(8), 8)),
-                           (f, DAY, "P", 1, pattern(9)),
-                           (g, DAY, "P", 1, _mismatch(pattern(11), 8))])
-    ex = ee.compute(snap, pipeline_root=_one_recording(
-        tmp_path, "20260310_CNT0101,CNT0102,CNT0103,CNT0104,CNT0105,CNT0106_P1.mkv"))
-    assert ex.drop_videos["20260310_CNT0101_P1"].startswith("identity: pellets match")
-    assert "20260310_CNT0103_P1" not in ex.drop_videos, "it matches its own hand scores"
-    poor = ex.drop_videos["20260310_CNT0104_P1"]
-    assert poor.startswith("identity") and "match its own hand scores only 40%" in poor
-    assert "20260310_CNT0101_P1" in poor
-    for name in ("20260310_CNT0105_P1", "20260310_CNT0106_P1"):
-        assert "too few to compare" in ex.drop_videos[name], name
-    assert "20260310_CNT0107_P1" not in ex.drop_videos, "not cut from that recording"
-
-
-def test_the_video_of_the_animal_whose_scores_were_matched_is_left_out_too(tmp_path):
-    """Two videos, one set of hand scores: which video is that animal's is in
-    doubt for both. The matched animal's own video is left out even when its
-    pellets say nothing by themselves (all untouched: a pattern never used as
-    evidence), and the third animal of the recording stays."""
-    a, b, c = "CNT_01_01", "CNT_01_02", "CNT_01_03"
-    true_b = _vector(6)
-    untouched = {p: 0 for p in range(1, 21)}
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
-                             ("20260310_CNT0102_P1", b, DAY, "P", 1, untouched),
-                             ("20260310_CNT0103_P1", c, DAY, "P", 1, _vector(7))],
-                     hand=[(a, DAY, "P", 1, untouched),
-                           (b, DAY, "P", 1, true_b),
-                           (c, DAY, "P", 1, _vector(7))])
-    ex = ee.compute(snap, pipeline_root=_one_recording(
-        tmp_path, "20260310_CNT0101,CNT0102,CNT0103_P1.mkv"))
-    assert set(ex.drop_videos) == {"20260310_CNT0101_P1", "20260310_CNT0102_P1"}
-    other = ex.drop_videos["20260310_CNT0102_P1"]
-    assert other.startswith("identity") and "20260310_CNT0101_P1" in other
-
-
-def test_the_matched_animals_video_stays_when_it_matches_its_own_scores(tmp_path):
-    """Two videos reproduce one set of hand scores, and one of them is filed
-    for that very animal: the scores are its own, so only the other is out."""
-    a, b = "CNT_01_01", "CNT_01_02"
-    true_b = _vector(6)
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
-                             ("20260310_CNT0102_P1", b, DAY, "P", 1, _mismatch(true_b, 18))],
-                     hand=[(a, DAY, "P", 1, _mismatch(true_b, 6)),
-                           (b, DAY, "P", 1, true_b)])
-    ex = ee.compute(snap)
-    assert set(ex.drop_videos) == {"20260310_CNT0101_P1"}
-
-
-def test_two_videos_that_match_each_others_scores_are_both_left_out(tmp_path):
-    """An exchange: each video reproduces the other animal's hand scores."""
-    a, b, c = "CNT_01_01", "CNT_01_02", "CNT_01_03"
-    va, vb = _vector(6), _vector(7)
-    snap = _snapshot(tmp_path,
-                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, vb),
-                             ("20260310_CNT0102_P1", b, DAY, "P", 1, va),
-                             ("20260310_CNT0103_P1", c, DAY, "P", 1, _vector(8))],
-                     hand=[(a, DAY, "P", 1, va), (b, DAY, "P", 1, vb),
-                           (c, DAY, "P", 1, _vector(8))])
-    ex = ee.compute(snap)
-    assert set(ex.drop_videos) == {"20260310_CNT0101_P1", "20260310_CNT0102_P1"}
-    assert all(r.startswith("identity") for r in ex.drop_videos.values())
-
-
 # ---------------------------------------------------------------------- tray
 
 def test_hand_scores_attached_to_the_wrong_tray_are_blanked_not_dropped(tmp_path):
@@ -256,9 +135,10 @@ def test_hand_scores_attached_to_the_wrong_tray_are_blanked_not_dropped(tmp_path
     assert set(ex.blank_fields["20260310_CNT0101_P1"]) == set(ee.MANUAL_FIELDS)
 
 
-# ----------------------------------------------------------------- collision
+# ------------------------------------------------- recordings and their names
 
-def test_one_video_name_from_two_recordings_is_left_out(tmp_path):
+def test_one_video_name_from_two_recordings_is_exported(tmp_path):
+    """A name two recordings list is not a reason to leave the session out."""
     a = "CNT_01_01"
     snap = _snapshot(tmp_path, videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, _vector(1))],
                      hand=[(a, DAY, "P", 1, _vector(1))])
@@ -271,7 +151,7 @@ def test_one_video_name_from_two_recordings_is_left_out(tmp_path):
     con.commit()
     con.close()
     ex = ee.compute(snap, pipeline_root=pipeline)
-    assert ex.drop_videos["20260310_CNT0101_P1"].startswith("collision")
+    assert ex.drop_videos == {} and ex.blank_fields == {}
 
 
 def _two_names(tmp_path):
@@ -300,10 +180,11 @@ def _correction(pipeline, files, folder="2026-03-11_name_typos"):
                                                "files": files}), encoding="utf-8")
 
 
-def test_without_a_correction_record_the_two_names_collide(tmp_path):
+def test_without_a_correction_record_both_names_count_as_recordings(tmp_path):
     snap, pipeline = _two_names(tmp_path)
-    ex = ee.compute(snap, pipeline_root=pipeline)
-    assert ex.drop_videos["20260310_CNT0113_P1"].startswith("collision")
+    single_to_rec, _ = ee.collage_members(pipeline)
+    assert single_to_rec["20260310_CNT0113_P1"] == {"20260310_CNT0001,CNT0002,CNT0113_P1",
+                                                    "20260310_CNT0113,CNT0002,CNT0001_P1"}
 
 
 def test_a_recorded_name_correction_resolves_the_identity(tmp_path):
@@ -338,8 +219,9 @@ def test_an_unreadable_correction_record_stops_the_checks(tmp_path):
 def test_a_correction_folder_without_a_record_is_ignored(tmp_path):
     snap, pipeline = _two_names(tmp_path)
     (pipeline / "Archive" / "manual_corrections" / "notes_only").mkdir(parents=True)
-    ex = ee.compute(snap, pipeline_root=pipeline)
-    assert ex.drop_videos["20260310_CNT0113_P1"].startswith("collision")
+    ee.compute(snap, pipeline_root=pipeline)
+    single_to_rec, _ = ee.collage_members(pipeline, corrections=ee.name_corrections(pipeline))
+    assert len(single_to_rec["20260310_CNT0113_P1"]) == 2
 
 
 # ------------------------------------------------------------------- archive

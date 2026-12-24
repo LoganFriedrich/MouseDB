@@ -5,15 +5,14 @@ THE RULE
 If an entry has a problem, the entry is not exported. Only that entry: the
 smallest scope that contains the problem.
 
-* A video whose identity is contested is left out together with the video of
-  the animal whose hand scores it matches: one of the two carries the other's
-  name (or the two sheet rows were exchanged), and the match cannot say which.
-  That second video stays only when its own pellets agree with those hand
-  scores, which settles whose they are. The recording's typed name list
-  assigned the identities and is now in doubt, so every other video cut from
-  the same recording is kept only when its own pellets agree with its own
-  animal's hand scores; one that cannot show that (no hand scores, too few
-  comparable pellets, poor agreement) is left out.
+* A session is left out whole when the session itself is in doubt (dated
+  after its animal's proven death, cut from a recording that was set aside,
+  cut into more pellets than a tray holds).
+* A mismatch with the hand scores is never a reason to leave a session out,
+  and neither is a video name that two recordings list. A video that
+  reproduces ANOTHER animal's hand-scored tray is not judged here at all: the
+  hand scores were typed at the bench, and they do not decide whose video it
+  is.
 * A column that is doubtful for a session is blanked (written as the absent
   value) and the session is kept.
 * Nothing is ever edited or corrected here. This module only decides what not
@@ -29,30 +28,19 @@ and the one thing guaranteed about a list kept by hand is that it goes stale.
 
 THE CHECKS
 ----------
-Each one is chosen so that it does NOT depend on trusting the hand-typed pellet
-scores. Those scores disagree with the pipeline routinely and legitimately -- a
-spilled tray, a typo, a scoring convention -- and a disagreement alone is never
-a reason to leave anything out. What IS evidence is a near-perfect match: twenty
-pellet results in a row form a pattern that is close to unique to one animal's
-tray on one day, so a video that reproduces ANOTHER animal's hand-scored pattern
-almost exactly, while matching its own label poorly, was filmed under the wrong
-name. Calibration on videos nobody disputes: a correctly named video matches its
-own animal's hand scores 20/20 and a cagemate's about 6-12/20.
+None of them leaves a session out because of the hand-typed pellet scores.
+Those scores disagree with the pipeline routinely and legitimately -- a spilled
+tray, a typo, a scoring convention. The one use of them is check 2, which
+blanks hand-score COLUMNS and keeps the session: twenty pellet results in a row
+form a pattern that is close to unique to one tray on one day, so a video that
+reproduces the hand scores of the SAME animal's other tray that day almost
+exactly, while matching its own tray's poorly, has the hand scores of the
+wrong tray beside it. (Checks 1 and 3 no longer exist; the numbers are kept
+because the reasons written beside the files have always named them.)
 
-1. identity  -- the pattern match above, discriminating thresholds only. Left
-                out: the video that matches another animal's hand scores, and
-                that animal's own video of the same tray unless its pellets
-                agree with those hand scores (above OWN_AT_MOST), and every
-                other video of the same recording whose pellets do not agree
-                with its own animal's hand scores (same threshold).
-2. tray      -- the same match, but the best match is the SAME animal's other
-                tray that day: the reaches are fine, the hand-score columns were
-                attached to the wrong tray. Those columns are blanked.
-3. collision -- one single-animal video name produced by two different
-                recordings: which recording the reaches came from is unknown.
-                A recording renamed by a recorded name correction is not a
-                second recording: the corrected name wins and the name it
-                replaced is history (name_corrections, below).
+2. tray      -- the pattern match above, discriminating thresholds only:
+                the reaches are fine, the hand-score columns were attached to
+                the wrong tray. Those columns are blanked.
 4. death     -- reaches dated after a death the sheet itself proves (a surgery
                 with the day's weight typed, marked not survived). A proven death
                 outranks a video label.
@@ -105,8 +93,9 @@ When a person corrects a typo in a multi-animal recording's name (two animals
 swapped, a missing digit), the watcher databases keep the recording's old name
 as well as the new one: the old one is a row nobody deletes. Read as two
 recordings, the old and the new name would both "produce" the animals they
-share, and check 3 would leave those videos out as a collision -- although the
-correction itself is the record of which name is right. So the corrections are
+share, and a check that leaves out a whole recording (4, 8) would take the
+animals of the old name with it -- although the correction itself is the
+record of which name is right. So the corrections are
 read from the pipeline's correction records,
 ``<pipeline>/Archive/manual_corrections/<folder>/record.json``, each listing
 ``files`` with an ``original_name`` and a ``corrected_name``. A recording name
@@ -121,7 +110,7 @@ not a name correction and is ignored.
 AN INPUT THAT EXISTS BUT CANNOT BE READ STOPS THE CHECKS (fail closed)
 --------------------------------------------------------------------
 Three inputs live outside the snapshot: the collage names in MouseReach's
-watcher databases (checks 1 and 3), the name-audit record (check 8) and the
+watcher databases (which recording each video was cut from: checks 4 and 9), the name-audit record (check 8) and the
 tracking-sheet folder (check 5). Two cases are kept apart:
 
 * the input does not exist (no name-audit record yet, no sheet folder set):
@@ -136,8 +125,9 @@ tracking-sheet folder (check 5). Two cases are kept apart:
   ExclusionInputUnreadable. A pipeline folder that cannot be reached is the
   same case as an unreadable watcher database, not a missing one: every file
   in it would look "absent", the recording checks would run with no recording
-  list at all, and a contested video would be left out alone while the other
-  animals of its recording went into the analysis files. Then no per-reach
+  list at all, and a video left out with its recording would be left out
+  alone while the other animals of that recording went into the analysis
+  files. Then no per-reach
   file is rewritten -- not the complete record, the summary, the analysis
   files, analysis_EXCLUSIONS.csv or the combined files; last night's stay --
   and the export is incomplete, so the nightly job fails loudly. A database
@@ -562,10 +552,10 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                "; ".join("%s: %s" % (db, errors.get(db, "unreadable")) for db in unreadable)))
     if listing.get("watcher_central.db", "absent") == "absent":
         ex.notes.append(
-            "recording checks (identity, collision) ran without the central watcher "
+            "recording checks ran without the central watcher "
             "database (watcher_central.db %s): recordings known only to it are not known, "
-            "so a contested video may keep the other animals of its recording and a "
-            "video name made by two recordings may not be found"
+            "so a video left out with its recording may keep the other animals of that "
+            "recording"
             % ("is not in the pipeline folder" if pipeline else
                "-- no MouseReach pipeline folder is configured"))
     single_to_rec, rec_to_singles = collage_members(pipeline, listing,
@@ -586,24 +576,7 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
     by_day_tray: Dict[Tuple[str, str], List[Tuple[str, str, str, int]]] = defaultdict(list)
     for key in hand:
         by_day_tray[(key[1], key[2])].append(key)
-    # The video filed for each animal's tray, to find the one a match implicates.
-    video_of: Dict[Tuple[str, str, str, int], str] = {
-        (str(sid), d, str(tt), int(tn)): str(video)
-        for video, sid, d, tt, tn in zip(videos["video_name"], videos["subject_id"], videos["d"],
-                                         videos["tray_type"], videos["run_number"])
-        if not pd.isna(tn)}
-
-    key_of = {v: k for k, v in video_of.items()}
-
-    def _own_agreement(name: str) -> Optional[float]:
-        """How far a filed video's pellets agree with its own animal's hand
-        scores; None when either is missing or too few pellets are comparable."""
-        key = key_of.get(name)
-        if key is None or key not in hand:
-            return None
-        return _agreement(vectors.get(name) or {}, hand[key])
-
-    # 1 and 2: identity and tray, by pellet pattern
+    # 2: tray, by pellet pattern
     for video, sid, d, tt, tn in zip(videos["video_name"], videos["subject_id"], videos["d"],
                                      videos["tray_type"], videos["run_number"]):
         vec = vectors.get(str(video))
@@ -627,60 +600,15 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
             continue
         if own is not None and own > OWN_AT_MOST:
             continue
+        # Only when the pattern matched is the SAME animal's other tray. A
+        # match with another animal's hand scores decides nothing (module
+        # docstring) and is not acted on.
         if best_key[0] == str(sid):
             ex.blank(str(video), MANUAL_FIELDS,
                      "tray: this video's pellets match the same animal's tray %s%d hand "
                      "scores (%.0f%%), not tray %s%d's, so the hand-score columns were "
                      "attached to the wrong tray" % (best_key[2], best_key[3], 100 * best,
                                                      tt, int(tn)))
-        else:
-            # The two videos the match implicates: this one, and the one filed
-            # for the animal whose hand scores it reproduces. Every other
-            # video of the recording must show it is its own animal's.
-            mine = ("not at all (no hand scores)" if own is None
-                    else "only %.0f%%" % (100 * own))
-            ex.drop(str(video),
-                    "identity: pellets match %s's hand scores %.0f%% but %s's %s"
-                    % (best_key[0], 100 * best, sid, mine))
-            other = video_of.get(best_key)
-            if other and other != str(video):
-                # That animal's own video stays when its pellets agree with
-                # the hand scores the two videos compete for: then they are
-                # its own. Too few pellets to compare is not agreement.
-                theirs = _own_agreement(other)
-                if theirs is None or theirs <= OWN_AT_MOST:
-                    ex.drop(other,
-                            "identity: the video filed as %s matches this animal's (%s) "
-                            "hand scores %.0f%% and %s's own %s, while this video's own "
-                            "pellets %s, so which of the two videos is this animal's is "
-                            "in doubt"
-                            % (video, best_key[0], 100 * best, sid, mine,
-                               "are too few to compare" if theirs is None
-                               else "match them only %.0f%%" % (100 * theirs)))
-            # The recording's typed name list assigned these identities and one
-            # of them is wrong, so a video cut from it is kept only on its own
-            # evidence: its pellets agree with its own animal's hand scores.
-            for rec in single_to_rec.get(str(video), ()):
-                for single in rec_to_singles.get(rec, ()):
-                    if single in (str(video), other):
-                        continue
-                    theirs = _own_agreement(single)
-                    if theirs is not None and theirs > OWN_AT_MOST:
-                        continue
-                    ex.drop(single,
-                            "identity: recording %s also gave the video filed as %s, which "
-                            "matches another animal's hand scores, and this video's own "
-                            "pellets %s, so they do not show it is this animal's"
-                            % (rec, video,
-                               "and hand scores are too few to compare" if theirs is None
-                               else "match its own hand scores only %.0f%%" % (100 * theirs)))
-
-    # 3: collision -- one single name produced by two different recordings
-    for single, recs in single_to_rec.items():
-        if len(recs) > 1:
-            ex.drop(single, "collision: this video name was produced by %d different "
-                            "recordings (%s); which one these reaches came from is unknown"
-                    % (len(recs), "; ".join(sorted(recs))))
 
     # 4: reaches after a proven death; also collect proven injury dates
     _surgery_rows.checkable = set()
