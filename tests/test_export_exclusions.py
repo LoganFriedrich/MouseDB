@@ -133,8 +133,7 @@ def _one_recording(tmp_path, name):
 
 def test_a_contested_video_does_not_take_its_recording_with_it(tmp_path):
     """A video of the same recording that reproduces its OWN animal's scores
-    is not implicated by a cagemate's mismatch. Until this was narrowed, every
-    video of the recording was left out with the contested one."""
+    has shown it is rightly named, so a cagemate's mismatch does not take it."""
     a, b, c = "CNT_01_01", "CNT_01_02", "CNT_01_03"
     # seeds 6 and 7 give different patterns; 6 and 9 would not (7*6 and 7*9
     # are both multiples of 3), and an identical cagemate pattern would make
@@ -150,6 +149,47 @@ def test_a_contested_video_does_not_take_its_recording_with_it(tmp_path):
         tmp_path, "20260310_CNT0101,CNT0102,CNT0103_P1.mkv"))
     assert ex.drop_videos["20260310_CNT0101_P1"].startswith("identity")
     assert "20260310_CNT0103_P1" not in ex.drop_videos, "it matches its own hand scores"
+
+
+def test_another_video_of_a_contested_recording_must_match_its_own_scores(tmp_path):
+    """The recording's name list is in doubt, so its other videos are kept
+    only on their own evidence: one that agrees poorly with its own hand
+    scores, one with no hand scores and one with a pattern that says nothing
+    are left out, each with a reason; one that agrees stays; and a video of
+    the same day that is not from that recording is not touched."""
+    a, b, c, d, e, f, g = ("CNT_01_0%d" % i for i in range(1, 8))
+    # _vector has only three distinct patterns; six unrelated ones are needed
+    import random
+
+    def pattern(seed):
+        r = random.Random(seed)
+        return {p: r.randrange(3) for p in range(1, 21)}
+    true_b = pattern(2)
+    untouched = {p: 0 for p in range(1, 21)}
+    few = {p: v for p, v in pattern(9).items() if p <= 10}
+    snap = _snapshot(tmp_path,
+                     videos=[("20260310_CNT0101_P1", a, DAY, "P", 1, true_b),
+                             ("20260310_CNT0103_P1", c, DAY, "P", 1, pattern(7)),
+                             ("20260310_CNT0104_P1", d, DAY, "P", 1, pattern(8)),
+                             ("20260310_CNT0105_P1", e, DAY, "P", 1, pattern(10)),
+                             ("20260310_CNT0106_P1", f, DAY, "P", 1, few),
+                             ("20260310_CNT0107_P1", g, DAY, "P", 1, pattern(11))],
+                     hand=[(a, DAY, "P", 1, _mismatch(true_b, 6)),
+                           (b, DAY, "P", 1, true_b),
+                           (c, DAY, "P", 1, pattern(7)),
+                           (d, DAY, "P", 1, _mismatch(pattern(8), 8)),
+                           (f, DAY, "P", 1, pattern(9)),
+                           (g, DAY, "P", 1, _mismatch(pattern(11), 8))])
+    ex = ee.compute(snap, pipeline_root=_one_recording(
+        tmp_path, "20260310_CNT0101,CNT0102,CNT0103,CNT0104,CNT0105,CNT0106_P1.mkv"))
+    assert ex.drop_videos["20260310_CNT0101_P1"].startswith("identity: pellets match")
+    assert "20260310_CNT0103_P1" not in ex.drop_videos, "it matches its own hand scores"
+    poor = ex.drop_videos["20260310_CNT0104_P1"]
+    assert poor.startswith("identity") and "match its own hand scores only 40%" in poor
+    assert "20260310_CNT0101_P1" in poor
+    for name in ("20260310_CNT0105_P1", "20260310_CNT0106_P1"):
+        assert "too few to compare" in ex.drop_videos[name], name
+    assert "20260310_CNT0107_P1" not in ex.drop_videos, "not cut from that recording"
 
 
 def test_the_video_of_the_animal_whose_scores_were_matched_is_left_out_too(tmp_path):

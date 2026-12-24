@@ -9,9 +9,11 @@ smallest scope that contains the problem.
   the animal whose hand scores it matches: one of the two carries the other's
   name (or the two sheet rows were exchanged), and the match cannot say which.
   That second video stays only when its own pellets agree with those hand
-  scores, which settles whose they are. The other videos cut from the same
-  recording are not implicated by that match and stay; each is judged by its
-  own pellets.
+  scores, which settles whose they are. The recording's typed name list
+  assigned the identities and is now in doubt, so every other video cut from
+  the same recording is kept only when its own pellets agree with its own
+  animal's hand scores; one that cannot show that (no hand scores, too few
+  comparable pellets, poor agreement) is left out.
 * A column that is doubtful for a session is blanked (written as the absent
   value) and the session is kept.
 * Nothing is ever edited or corrected here. This module only decides what not
@@ -40,7 +42,9 @@ own animal's hand scores 20/20 and a cagemate's about 6-12/20.
 1. identity  -- the pattern match above, discriminating thresholds only. Left
                 out: the video that matches another animal's hand scores, and
                 that animal's own video of the same tray unless its pellets
-                agree with those hand scores (above OWN_AT_MOST).
+                agree with those hand scores (above OWN_AT_MOST), and every
+                other video of the same recording whose pellets do not agree
+                with its own animal's hand scores (same threshold).
 2. tray      -- the same match, but the best match is the SAME animal's other
                 tray that day: the reaches are fine, the hand-score columns were
                 attached to the wrong tray. Those columns are blanked.
@@ -589,6 +593,16 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                                          videos["tray_type"], videos["run_number"])
         if not pd.isna(tn)}
 
+    key_of = {v: k for k, v in video_of.items()}
+
+    def _own_agreement(name: str) -> Optional[float]:
+        """How far a filed video's pellets agree with its own animal's hand
+        scores; None when either is missing or too few pellets are comparable."""
+        key = key_of.get(name)
+        if key is None or key not in hand:
+            return None
+        return _agreement(vectors.get(name) or {}, hand[key])
+
     # 1 and 2: identity and tray, by pellet pattern
     for video, sid, d, tt, tn in zip(videos["video_name"], videos["subject_id"], videos["d"],
                                      videos["tray_type"], videos["run_number"]):
@@ -620,10 +634,9 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                      "attached to the wrong tray" % (best_key[2], best_key[3], 100 * best,
                                                      tt, int(tn)))
         else:
-            # Only the two videos the match implicates: this one, and the one
-            # filed for the animal whose hand scores it reproduces. Until this
-            # was narrowed, every video of the recording went with them, also
-            # one that reproduced its own animal's scores exactly.
+            # The two videos the match implicates: this one, and the one filed
+            # for the animal whose hand scores it reproduces. Every other
+            # video of the recording must show it is its own animal's.
             mine = ("not at all (no hand scores)" if own is None
                     else "only %.0f%%" % (100 * own))
             ex.drop(str(video),
@@ -634,7 +647,7 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                 # That animal's own video stays when its pellets agree with
                 # the hand scores the two videos compete for: then they are
                 # its own. Too few pellets to compare is not agreement.
-                theirs = _agreement(vectors.get(other) or {}, hand[best_key])
+                theirs = _own_agreement(other)
                 if theirs is None or theirs <= OWN_AT_MOST:
                     ex.drop(other,
                             "identity: the video filed as %s matches this animal's (%s) "
@@ -644,6 +657,23 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                             % (video, best_key[0], 100 * best, sid, mine,
                                "are too few to compare" if theirs is None
                                else "match them only %.0f%%" % (100 * theirs)))
+            # The recording's typed name list assigned these identities and one
+            # of them is wrong, so a video cut from it is kept only on its own
+            # evidence: its pellets agree with its own animal's hand scores.
+            for rec in single_to_rec.get(str(video), ()):
+                for single in rec_to_singles.get(rec, ()):
+                    if single in (str(video), other):
+                        continue
+                    theirs = _own_agreement(single)
+                    if theirs is not None and theirs > OWN_AT_MOST:
+                        continue
+                    ex.drop(single,
+                            "identity: recording %s also gave the video filed as %s, which "
+                            "matches another animal's hand scores, and this video's own "
+                            "pellets %s, so they do not show it is this animal's"
+                            % (rec, video,
+                               "and hand scores are too few to compare" if theirs is None
+                               else "match its own hand scores only %.0f%%" % (100 * theirs)))
 
     # 3: collision -- one single name produced by two different recordings
     for single, recs in single_to_rec.items():
