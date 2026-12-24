@@ -282,10 +282,16 @@ def kinematics(frame: pd.DataFrame, measures: List[Tuple[str, str]],
 
 
 def for_session(group: pd.DataFrame, row: dict, no_reach: bool, easy_flat: bool,
-                sources: dict, day_pillar_reaches: Dict[tuple, int]) -> dict:
+                sources: dict, day_pillar_reaches: Dict[tuple, int],
+                hand_scored_only: bool = False) -> dict:
     """The non-kinematics measures for one session (one video). ``row`` is the
     session row built so far: its counts are read from it, so the two cannot
-    disagree."""
+    disagree.
+
+    ``hand_scored_only``: the row of a hand-scored tray with no analysed video.
+    Every measure that comes from a video is NA on it (nothing was measured);
+    the hand-scored success given contact and the day's recording status are
+    filled as on any tray."""
     video = str(group["video_name"].iloc[0])
     subject = str(group["subject_id"].iloc[0])
     day = _day(group["test_date"].iloc[0]) if "test_date" in group.columns else ""
@@ -293,14 +299,14 @@ def for_session(group: pd.DataFrame, row: dict, no_reach: bool, easy_flat: bool,
     out: Dict[str, object] = {c: None for c in COLUMNS}
 
     # 2 the day's pillar reaches (NA on an easy or flat tray's row)
-    if not easy_flat:
+    if not easy_flat and not hand_scored_only:
         out["day_pillar_reaches_ai"] = day_pillar_reaches.get((subject, day), 0)
 
     # 3 timing
     n_reaches = row.get("reaches_in_video") or 0
     dur = v.get("duration_sec")
     out["session_duration_sec"] = dur
-    if dur:
+    if dur and not hand_scored_only:
         out["session_reaches_per_minute"] = n_reaches / (dur / 60.0)
     if not no_reach and not easy_flat:
         out["session_median_latency_to_first_reach_sec"] = v.get("latency")
@@ -447,7 +453,9 @@ def dictionary_rows(row) -> List[dict]:
         row("day_recording_status", "Recording status of the day",
             "Whether a video recording of one of this animal's trays on this day FAILED: the "
             "reaching pipeline found it empty, a fraction of a second long, unreadable or "
-            "broken, set it aside and never analysed it, so that tray has no row here. "
+            "broken, set it aside and never analysed it, so that tray has no video "
+            "measurements here (when it was hand scored, its row carries the hand scores "
+            "only). "
             "'no_issue_recorded' says only that no failure is on record. From the database "
             "table session_recording_status (the source of the ODC_days file's "
             "Recording_Status). NA when the snapshot has no such table.",

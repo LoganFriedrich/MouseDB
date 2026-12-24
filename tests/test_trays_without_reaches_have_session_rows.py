@@ -264,7 +264,11 @@ def test_the_segment_attention_is_published_as_segment_attention(tmp_path):
 def test_without_the_session_table_an_easy_tray_with_no_reach_leaves_the_day_incomplete(tmp_path):
     _, read = _written(tmp_path, vs=False)
     sessions = read("sessions_PROJA_01_analysis.csv").set_index("video_name")
-    assert set(sessions.index) == {REACHED, NO_REACH}       # pillar from video_pellets
+    # the pillar tray from video_pellets; the easy tray is not known to be filed,
+    # so its row is the hand-scored tray's (hand scores, nothing from a video)
+    assert set(sessions.index) == {REACHED, NO_REACH, EASY}
+    assert sessions.loc[EASY, "session_reaches_ai"] == "NA"
+    assert sessions.loc[EASY, "session_pellets_hand"] == "20"
     assert sessions.loc[NO_REACH, "session_attention_ai"] == "NA"
     assert set(sessions["day_complete"]) == {"no"}
 
