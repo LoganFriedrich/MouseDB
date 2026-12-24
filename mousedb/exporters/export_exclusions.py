@@ -5,9 +5,15 @@ THE RULE
 If an entry has a problem, the entry is not exported. Only that entry: the
 smallest scope that contains the problem.
 
-* A video whose identity is contested is left out together with every video cut
-  from the same multi-animal recording, because the recording's typed name list
-  is what assigned the identities and it is the thing in doubt.
+* A video whose identity is contested is left out together with the video of
+  the animal whose hand scores it matches: one of the two carries the other's
+  name (or the two sheet rows were exchanged), and the match cannot say which.
+  That second video stays only when its own pellets agree with those hand
+  scores, which settles whose they are. The recording's typed name list
+  assigned the identities and is now in doubt, so every other video cut from
+  the same recording is kept only when its own pellets agree with its own
+  animal's hand scores; one that cannot show that (no hand scores, too few
+  comparable pellets, poor agreement) is left out.
 * A column that is doubtful for a session is blanked (written as the absent
   value) and the session is kept.
 * Nothing is ever edited or corrected here. This module only decides what not
@@ -33,7 +39,12 @@ almost exactly, while matching its own label poorly, was filmed under the wrong
 name. Calibration on videos nobody disputes: a correctly named video matches its
 own animal's hand scores 20/20 and a cagemate's about 6-12/20.
 
-1. identity  -- the pattern match above, discriminating thresholds only.
+1. identity  -- the pattern match above, discriminating thresholds only. Left
+                out: the video that matches another animal's hand scores, and
+                that animal's own video of the same tray unless its pellets
+                agree with those hand scores (above OWN_AT_MOST), and every
+                other video of the same recording whose pellets do not agree
+                with its own animal's hand scores (same threshold).
 2. tray      -- the same match, but the best match is the SAME animal's other
                 tray that day: the reaches are fine, the hand-score columns were
                 attached to the wrong tray. Those columns are blanked.
@@ -52,9 +63,14 @@ own animal's hand scores 20/20 and a cagemate's about 6-12/20.
                 injury dates (a rehabilitation label before the injury, a
                 baseline label for a cohort not yet injured). The labeling
                 failed for that cohort, so its phase columns are blanked.
-7. pellets   -- a tray presents 20 pellets. A video the pipeline cut into any
-                other number has the wrong pellet number on its reaches, so that
-                session is left out. A tray whose hand scores number other than
+7. pellets   -- a tray presents 20 pellets. A video the pipeline cut into
+                MORE than 20 has the wrong pellet number on its reaches, so that
+                session is left out. A video with FEWER is kept and exported
+                with the count that was found: the video does not show every
+                pellet (the recording started late or ended early, or a person
+                marked a pellet not usable), and the pellets it does show are
+                sound. Its percentages are out of the pellets found
+                (analysis_sessions). A tray whose hand scores number other than
                 20 (one left out, one typed under the wrong number) has its
                 hand-score columns blanked; its reaches are unaffected.
 8. archive   -- a recording whose seats the archive's OWN single-animal cuts
@@ -66,6 +82,19 @@ own animal's hand scores 20/20 and a cagemate's about 6-12/20.
                 recording is left out, because whose video each seat holds is in
                 doubt. Rerunning the audit after a person resolves the name
                 brings the videos back. No record: the check says it did not run.
+9. recording -- a session whose recording the reaching pipeline has set aside
+                as a recording issue (the snapshot's session_recording_status,
+                which mousedb.recording_issues fills from the pipeline's
+                reason files), while a video cut from that recording is filed
+                under the session's name. The record says the recording is not
+                usable (it failed, or the copy that was cut is damaged), so
+                the video cut from it is left out with the record's reason. It
+                is what keeps a video cut short by a damaged copy from passing
+                check 7 as a short session. A video the recording names show
+                was cut from a DIFFERENT recording (the session was recorded
+                again) is kept. Removing the pipeline's record brings the
+                video back. No table in the snapshot: the check says it did
+                not run.
 
 Low-information pellet patterns (all the same value, or nearly) are never used
 as evidence: they match everything.
@@ -557,6 +586,22 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
     by_day_tray: Dict[Tuple[str, str], List[Tuple[str, str, str, int]]] = defaultdict(list)
     for key in hand:
         by_day_tray[(key[1], key[2])].append(key)
+    # The video filed for each animal's tray, to find the one a match implicates.
+    video_of: Dict[Tuple[str, str, str, int], str] = {
+        (str(sid), d, str(tt), int(tn)): str(video)
+        for video, sid, d, tt, tn in zip(videos["video_name"], videos["subject_id"], videos["d"],
+                                         videos["tray_type"], videos["run_number"])
+        if not pd.isna(tn)}
+
+    key_of = {v: k for k, v in video_of.items()}
+
+    def _own_agreement(name: str) -> Optional[float]:
+        """How far a filed video's pellets agree with its own animal's hand
+        scores; None when either is missing or too few pellets are comparable."""
+        key = key_of.get(name)
+        if key is None or key not in hand:
+            return None
+        return _agreement(vectors.get(name) or {}, hand[key])
 
     # 1 and 2: identity and tray, by pellet pattern
     for video, sid, d, tt, tn in zip(videos["video_name"], videos["subject_id"], videos["d"],
@@ -589,11 +634,46 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                      "attached to the wrong tray" % (best_key[2], best_key[3], 100 * best,
                                                      tt, int(tn)))
         else:
-            drop_recording(str(video),
-                           "identity: pellets match %s's hand scores %.0f%% but %s's %s"
-                           % (best_key[0], 100 * best, sid,
-                              "not at all (no hand scores)" if own is None
-                              else "only %.0f%%" % (100 * own)))
+            # The two videos the match implicates: this one, and the one filed
+            # for the animal whose hand scores it reproduces. Every other
+            # video of the recording must show it is its own animal's.
+            mine = ("not at all (no hand scores)" if own is None
+                    else "only %.0f%%" % (100 * own))
+            ex.drop(str(video),
+                    "identity: pellets match %s's hand scores %.0f%% but %s's %s"
+                    % (best_key[0], 100 * best, sid, mine))
+            other = video_of.get(best_key)
+            if other and other != str(video):
+                # That animal's own video stays when its pellets agree with
+                # the hand scores the two videos compete for: then they are
+                # its own. Too few pellets to compare is not agreement.
+                theirs = _own_agreement(other)
+                if theirs is None or theirs <= OWN_AT_MOST:
+                    ex.drop(other,
+                            "identity: the video filed as %s matches this animal's (%s) "
+                            "hand scores %.0f%% and %s's own %s, while this video's own "
+                            "pellets %s, so which of the two videos is this animal's is "
+                            "in doubt"
+                            % (video, best_key[0], 100 * best, sid, mine,
+                               "are too few to compare" if theirs is None
+                               else "match them only %.0f%%" % (100 * theirs)))
+            # The recording's typed name list assigned these identities and one
+            # of them is wrong, so a video cut from it is kept only on its own
+            # evidence: its pellets agree with its own animal's hand scores.
+            for rec in single_to_rec.get(str(video), ()):
+                for single in rec_to_singles.get(rec, ()):
+                    if single in (str(video), other):
+                        continue
+                    theirs = _own_agreement(single)
+                    if theirs is not None and theirs > OWN_AT_MOST:
+                        continue
+                    ex.drop(single,
+                            "identity: recording %s also gave the video filed as %s, which "
+                            "matches another animal's hand scores, and this video's own "
+                            "pellets %s, so they do not show it is this animal's"
+                            % (rec, video,
+                               "and hand scores are too few to compare" if theirs is None
+                               else "match its own hand scores only %.0f%%" % (100 * theirs)))
 
     # 3: collision -- one single name produced by two different recordings
     for single, recs in single_to_rec.items():
@@ -629,9 +709,13 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
     if vp_path.exists():
         found = pd.read_parquet(vp_path, columns=["video_name"])["video_name"].value_counts()
         for video, count in found.items():
-            if int(count) != PELLETS_PER_TRAY:
+            # More than a tray holds: a cut too many, so the pellet numbers
+            # are wrong. Fewer is a video that does not show every pellet; it
+            # is kept with the count found (module docstring, check 7).
+            if int(count) > PELLETS_PER_TRAY:
                 ex.drop(str(video), "pellet count: the pipeline found %d pellets in this video, "
-                                    "not %d, so which pellet each reach was at is not known"
+                                    "more than the %d a tray holds, so which pellet each reach "
+                                    "was at is not known"
                         % (int(count), PELLETS_PER_TRAY))
     else:
         ex.notes.append("pellet-count check for videos not run: the snapshot has no "
@@ -668,6 +752,30 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
                             "which its name does not list -- whose video each seat holds is "
                             "in doubt (left out with every animal in recording %s)"
                             % (c.get("recording"), named, rec))
+
+    # 9: recording -- the pipeline set the session's recording aside, and the
+    # video filed under the session's name was cut from it.
+    rs_path = snapshot / "session_recording_status.parquet"
+    if rs_path.exists():
+        rs = pd.read_parquet(rs_path, columns=["video_key", "reason", "collage_name"])
+        filed = set(videos["video_name"].astype(str))
+        for key, why, collage in zip(rs["video_key"], rs["reason"], rs["collage_name"]):
+            key = str(key)
+            if key not in filed:
+                continue                # never cut: nothing is filed to leave out
+            recording = _stem(collage) if isinstance(collage, str) and collage.strip() else ""
+            cut_from = single_to_rec.get(key)
+            if recording and cut_from and recording not in cut_from:
+                continue                # filed from another recording of the session
+            ex.drop(key, "recording: the reaching pipeline set this session's recording "
+                         "aside%s (%s), so the video cut from it is left out until the "
+                         "recording is cut again"
+                    % ((" (%s)" % recording) if recording else "",
+                       str(why).strip() if isinstance(why, str) and why.strip()
+                       else "no reason recorded"))
+    else:
+        ex.notes.append("recording-issue check not run: the snapshot has no record of "
+                        "recordings set aside (it appears after the next snapshot refresh)")
 
     # 5: an animal of a project cohort with no tracking workbook. "A project"
     # is one with a sheet name in the lab settings (sheet_projects): only those

@@ -321,7 +321,11 @@ def _manual_scores_csv(snapshot_dir: Path, out_dir: Path, manifest: dict) -> Non
 # the exclusion checks (export_exclusions.compute). A table read by either and
 # missing here is a change a skip would hide.
 ODC_INPUT_TABLES = ("reach_data", "subjects", "pellet_scores", "animal_records",
-                    "video_pellets", "video_sessions", "weights")
+                    "video_pellets", "video_sessions", "weights",
+                    # the sessions file's recording status, and the exclusion
+                    # check that leaves out a video cut from a recording the
+                    # pipeline set aside
+                    "session_recording_status")
 
 
 def _package_root() -> Path:

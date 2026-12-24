@@ -1,10 +1,13 @@
-"""How many pellets a tray presented is measured, and a count other than 20 is an error.
+"""How many pellets a tray presented is measured, and the exports show the count.
 
 WHY: pellets counted from reach rows would make a pellet
 nobody reached for invisible, and a displaced or retrieved pellet whose
 reach went undetected uncounted. The per-pellet table records every
 pellet the pipeline cut each video into; the hand scores record every pellet
-scored from the tray. Each should be 20, and the exports show both.
+scored from the tray. A video cut into more than 20 is an error and is left
+out; one with fewer is kept with its count
+(test_short_sessions_are_kept_with_their_count.py); hand scores that number
+other than 20 are blanked.
 """
 import pandas as pd
 
@@ -66,14 +69,16 @@ def _snapshot(tmp_path, pellet_counts, hand_counts):
     return tmp_path
 
 
-def test_a_video_not_cut_into_twenty_is_left_out_and_short_hand_scores_are_blanked(tmp_path):
-    good, short_video, short_hand = ("20250710_PROJA0101_P1", "20250711_PROJA0101_P1",
-                                     "20250712_PROJA0101_P1")
-    snap = _snapshot(tmp_path, {good: 20, short_video: 19, short_hand: 20},
-                     {good: 20, short_video: 20, short_hand: 19})
+def test_a_video_cut_into_too_many_is_left_out_and_short_hand_scores_are_blanked(tmp_path):
+    good, short_video, long_video, short_hand = (
+        "20250710_PROJA0101_P1", "20250711_PROJA0101_P1", "20250713_PROJA0101_P1",
+        "20250712_PROJA0101_P1")
+    snap = _snapshot(tmp_path, {good: 20, short_video: 19, short_hand: 20, long_video: 21},
+                     {good: 20, short_video: 20, short_hand: 19, long_video: 20})
     ex = ee.compute(snap)
     assert good not in ex.drop_videos and good not in ex.blank_fields
-    assert "found 19 pellets" in ex.drop_videos[short_video]
+    assert short_video not in ex.drop_videos, "fewer than 20 is kept with its count"
+    assert "found 21 pellets" in ex.drop_videos[long_video]
     blanked = ex.blank_fields[short_hand]
     assert set(blanked) == set(ee.MANUAL_FIELDS)
     assert "19 pellets hand scored" in blanked["manual_retrieved"]

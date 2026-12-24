@@ -43,8 +43,9 @@ WHAT IT DOES
      deleted, new rows inserted -- one transaction per video.
      The same transaction replaces the video's rows in ``video_pellets``: one
      per pellet the pipeline cut the video into, reached for or not, with its
-     outcome. That is where "how many pellets were presented" is MEASURED (20
-     unless something went wrong); reach_data cannot say, because a pellet
+     outcome. That is where "how many pellets were presented" is MEASURED (20,
+     or fewer when the video does not show every pellet); reach_data cannot
+     say, because a pellet
      nobody reached for has no reach row.
      It also replaces the video's ONE row in ``video_sessions``: the tray
      session itself (animal, date, tray, how many reaches, the session's
@@ -156,7 +157,8 @@ MIGRATION_COLUMNS = [(c, 'TEXT') for c in PROVENANCE_COLUMNS + ['outcome_source'
 # invisible: the count came out below 20 in many sessions, and a
 # displaced or retrieved pellet whose reach went undetected was never counted.
 # A tray holds 20 pellets; how many the pipeline actually found in the video is
-# a measurement, and a number other than 20 is an error worth seeing. This
+# a measurement: fewer means the video does not show every pellet, more is an
+# error (the exports say what each does, exporters/export_exclusions). This
 # table is where that measurement lives. Created on first use, never altered.
 VIDEO_PELLETS_DDL = """
 CREATE TABLE IF NOT EXISTS video_pellets (
