@@ -39,6 +39,20 @@ the answer. As on any tray, an Easy or Flat tray's pellet and outcome counts
 are NA (trays.py says why). Each column's dictionary row says what it holds on
 a tray with no reach (NO_REACH_RULES, session_metrics.NO_REACH_RULES).
 
+EVERY HAND-SCORED TRAY HAS A ROW -- ALSO ONE WITH NO ANALYSED VIDEO
+-------------------------------------------------------------------
+The hand scores are typed at the bench for every tray that is run. A tray
+whose video was never recorded, was lost, was set aside as damaged or is not
+filed yet still has them, and they are a result of the session. So the
+exporter gives such a tray one session-only row too
+(odc_reaches.hand_scored_only_rows; ``hand_scored_only`` names those videos
+here), named as its video would be. On it the animal, date, tray, phase, the
+day's weight and recording status and every hand-score column are filled as on
+any tray; every column that comes from a video is NA, never 0 -- nothing was
+measured: the reach counts, attention, the algorithm's pellets and outcomes,
+timing and kinematics. Its day reads not complete. Each column's dictionary
+row says which it is (HAND_ONLY_FILLED).
+
 THE SESSION MEASUREMENTS (session_metrics)
 -------------------------------------------
 The sessions document written by the export (``metrics=True``) also carries
@@ -124,7 +138,7 @@ def _value(group: pd.DataFrame, column: str):
 def build(reaches: pd.DataFrame,
           reach_dictionary: List[dict] = None,
           session_only=(), metrics: bool = False,
-          sources: dict = None) -> Tuple[pd.DataFrame, List[dict]]:
+          sources: dict = None, hand_scored_only=()) -> Tuple[pd.DataFrame, List[dict]]:
     """(frame, dictionary rows) from the analysis-ready per-reach frame.
 
     ``metrics`` adds the session measurements (session_metrics); ``sources`` is
@@ -138,8 +152,12 @@ def build(reaches: pd.DataFrame,
 
     ``session_only`` names the videos whose one row is a session-only row: a
     filed tray with no reach (module docstring). Their reach counts are 0.
+
+    ``hand_scored_only`` names those of them that are hand-scored trays with no
+    analysed video (module docstring). Their reach counts are NA.
     """
     session_only = {str(v) for v in (session_only or ())}
+    hand_scored_only = {str(v) for v in (hand_scored_only or ())}
     if reaches.empty or not all(k in reaches.columns for k in KEYS):
         return pd.DataFrame(), []
 
@@ -163,7 +181,9 @@ def build(reaches: pd.DataFrame,
                 row[column] = group[column].iloc[0]
 
         no_reach = str(group["video_name"].iloc[0]) in session_only
-        row["reaches_in_video"] = 0 if no_reach else int(len(group))
+        hand_only = str(group["video_name"].iloc[0]) in hand_scored_only
+        # No analysed video: nothing was counted, which is not the same as 0.
+        row["reaches_in_video"] = None if hand_only else 0 if no_reach else int(len(group))
         # Two different numbers, both kept, each under a name that says what it
         # is. The second must never be the denominator of a percentage: a
         # session in which the animal ignored some pellets would show an
@@ -194,7 +214,8 @@ def build(reaches: pd.DataFrame,
                 row[column] = 0
         # An easy or flat tray has no pellets to count (trays.py says why): these
         # are absent, not zero -- "0 pellets reached for" would be a claim.
-        if trays.outcome_free(group).iloc[0]:
+        # ... and so are those of a hand-scored tray with no analysed video.
+        if trays.outcome_free(group).iloc[0] or hand_only:
             for column in PELLET_COUNTS:
                 row[column] = None
 
@@ -220,7 +241,7 @@ def build(reaches: pd.DataFrame,
         if metrics:
             row.update(sm.for_session(group, row, no_reach,
                                       bool(trays.outcome_free(group).iloc[0]),
-                                      sources, day_pillar))
+                                      sources, day_pillar, hand_scored_only=hand_only))
         rows.append(row)
 
     out = pd.DataFrame(rows)
@@ -243,6 +264,7 @@ def build(reaches: pd.DataFrame,
     out.insert(0, ar.ROW_NUMBER, range(1, len(out) + 1))
 
     text = TEXT_COLUMNS | (set(sm.TEXT) if metrics else set())
+    hand_rows = out["video_name"].astype(str).isin(hand_scored_only)
     for name in out.columns:
         if name in text:
             out[name] = out[name].map(
@@ -252,7 +274,10 @@ def build(reaches: pd.DataFrame,
                 out[name].map(lambda v: None if ar._blank(v) else v), errors="coerce")
             # Same number formatting as the reach file, from the same function:
             # a count of 13 must not read "13" there and "13.0" here.
-            out[name] = ar.write_column(name, numbers)
+            if hand_rows.any():
+                out[name] = _written_apart(name, numbers, hand_rows)
+            else:
+                out[name] = ar.write_column(name, numbers)
 
     extra_rows, kin_columns = [], set()
     if metrics:
@@ -262,6 +287,25 @@ def build(reaches: pd.DataFrame,
         extra_rows = sm.dictionary_rows(dd._row) + kin_rows
     return out, _dictionary_rows(list(out.columns), reach_dictionary or [],
                                  extra_rows, kin_columns, text)
+
+
+def _written_apart(name: str, numbers: pd.Series, hand_rows: pd.Series) -> pd.Series:
+    """A numeric column as it is written when some rows are hand-scored trays
+    with no analysed video.
+
+    WHY NOT ONE CALL: a column's numbers are written together (a column with a
+    decimal or without an absent value reads 14.0, one with an absent value
+    reads 14), and most columns are absent on a hand-scored-only row. Written
+    together, those rows would change how every OTHER session's whole numbers
+    read. So the other rows are written exactly as they would be without them,
+    and each hand-scored-only row's value takes that form."""
+    rest = ar.write_column(name, numbers[~hand_rows])
+    decimals = pd.api.types.is_float_dtype(rest.dtype)
+    out = pd.Series([None] * len(numbers), index=numbers.index, dtype=object)
+    out[~hand_rows] = rest.astype(object)
+    mine = [ar.write_number(v) for v in numbers[hand_rows]]
+    out[hand_rows] = [float(v) if decimals and not isinstance(v, str) else v for v in mine]
+    return out
 
 
 _DERIVED = {
@@ -342,6 +386,29 @@ NO_REACH_RULES = {
 NO_REACH_DEFAULT = ("filled exactly as on any other tray: it does not depend on "
                     "reaches.")
 
+# The columns FILLED on the row of a hand-scored tray with no analysed video
+# (module docstring), under this document's internal names. Every other column
+# comes from a video and is NA there.
+HAND_ONLY_FILLED = frozenset(
+    ["subject_id", "test_date", "session_id", "tray_id", "tray_type", "test_type",
+     "test_type_grouped", "experiment_stage", "days_post_injury", "injury_type",
+     "injury_level", "study_group", "sex", "strain", "survived_all_surgeries",
+     "excluded_in_origin_study", "video_name",
+     "pellets_hand_scored", "manual_displaced", "manual_retrieved", "manual_contacted",
+     "session_untouched_hand", "body_weight_g", "body_weight_percent_of_free_feeding",
+     "session_percent_retrieved_of_contacted_hand",
+     "day_recording_status", "day_recording_issue_reason"]
+    + [c.lower() for c in ar.DAY_OUTCOME_SOURCES if c.endswith("_Hand")]
+    + ["percent_%s_hand_scored" % o for o in ("retrieved", "displaced", "contacted", "missed")])
+HAND_ONLY_RULES = {
+    "video_name": "the name the tray's video would have (date, animal, tray).",
+    "pellets_presented": "20, the tray's capacity.",
+    "day_total_reaches_complete": "no: a tray of the day has no analysed video.",
+    "session_flag": "No: there is no video to flag.",
+}
+HAND_ONLY_FILLED_RULE = "filled as on any other tray."
+HAND_ONLY_NA_RULE = "NA: it comes from the video, and none was analysed."
+
 
 def _dictionary_rows(columns: List[str], reach_dictionary: List[dict],
                      extra_rows: List[dict] = (), kin_columns=(),
@@ -374,6 +441,10 @@ def _dictionary_rows(columns: List[str], reach_dictionary: List[dict],
         if name != ar.ROW_NUMBER:
             note += (" On the row of a tray with no reach (every filed tray has a row): "
                      + no_reach_rules.get(name, NO_REACH_DEFAULT))
+            note += (" On the row of a tray that was hand scored but has no analysed video "
+                     "(every hand-scored tray has a row): "
+                     + HAND_ONLY_RULES.get(name, HAND_ONLY_FILLED_RULE
+                                           if name in HAND_ONLY_FILLED else HAND_ONLY_NA_RULE))
         row["Comments"] = (str(row.get("Comments", "")) + " " + note).strip()
         rows.append(row)
     return rows

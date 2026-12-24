@@ -396,7 +396,8 @@ def _tray_keys(subject, day, tray_type, number) -> List[tuple]:
 def day_reach_totals(rc: pd.DataFrame, test_date: pd.Series,
                      pellets: Optional[pd.DataFrame],
                      video_pellets: Optional[pd.DataFrame],
-                     is_reach: Optional[pd.Series] = None):
+                     is_reach: Optional[pd.Series] = None,
+                     not_filed: Optional[pd.Series] = None):
     """(Day_Total_Reaches_AI, Day_Total_Reaches_Complete) for every reach row.
 
     WHY A DAY TOTAL. An earlier reach program reported "Total Swipes": the
@@ -423,10 +424,17 @@ def day_reach_totals(rc: pd.DataFrame, test_date: pd.Series,
     trays included -- and adds 0 to the total. Without that row (an older
     snapshot with no video_sessions table) a filed easy or flat tray with no
     reaches reads as not filed: that day reads no, the safe direction.
+
+    ``not_filed`` marks the rows of trays that were hand scored but have no
+    analysed video (hand_scored_only_rows). Such a tray is NOT filed: its row
+    never makes a day complete, so a day with one reads no and has no total.
     """
     day = pd.Series(test_date, index=rc.index).astype(str)
     subject = rc["subject_id"].astype(str)
-    filed = set(_tray_keys(subject, day, rc["tray_type"], rc["run_number"]))
+    is_filed = (pd.Series(True, index=rc.index) if not_filed is None
+                else ~pd.Series(not_filed, index=rc.index).astype(bool))
+    filed = set(_tray_keys(subject[is_filed], day[is_filed], rc.loc[is_filed, "tray_type"],
+                           rc.loc[is_filed, "run_number"]))
     # The per-pellet table names each video's animal, date and tray itself; an
     # older one without those columns adds nothing here (its videos then count as
     # filed only through their reach rows, the safe direction).
@@ -636,31 +644,117 @@ def session_only_rows(cohort_id: str, rc: pd.DataFrame,
         out["extended_features"] = "{}"
 
     # The phase label of each cohort date (see the docstring).
-    if "test_phase" in rc.columns or "phase_group" in rc.columns:
-        label: Dict[str, tuple] = {}
-        if pellets is not None and not pellets.empty and "test_phase" in pellets.columns:
-            pc = pellets[pellets["subject_id"].astype(str).str.startswith(cohort_id + "_")]
-            pday = pd.to_datetime(pc["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
-            for d, tp, pg in zip(pday, pc["test_phase"],
-                                 pc["phase_group"] if "phase_group" in pc.columns
-                                 else [None] * len(pc)):
-                if isinstance(d, str) and not _blank(tp):
-                    label.setdefault(d, (tp, pg))
-        if len(rc):
-            rday = pd.to_datetime(rc["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
-            for d, tp, pg in zip(rday, rc.get("test_phase", pd.Series([None] * len(rc))),
-                                 rc.get("phase_group", pd.Series([None] * len(rc)))):
-                if isinstance(d, str) and not _blank(tp):
-                    label[d] = (tp, pg)
-        from ..backfill import UNSCHEDULED
-        got = [label.get(d, (UNSCHEDULED, UNSCHEDULED)) for d in out["session_date"]]
-        out["test_phase"] = [g[0] for g in got]
-        out["phase_group"] = [g[1] for g in got]
+    _label_by_cohort_date(out, cohort_id, rc, pellets)
     for c in rc.columns:
         if c not in out.columns:
             out[c] = None
     # Only the reach table's own columns: a column it lacks (an older snapshot)
     # must not appear in the per-reach documents because of these rows.
+    return out[list(rc.columns)]
+
+
+def _label_by_cohort_date(out: pd.DataFrame, cohort_id: str, rc: pd.DataFrame,
+                          pellets: Optional[pd.DataFrame]) -> None:
+    """Give each row of ``out`` (rows that are not reaches) the phase label of
+    its cohort date, in place: the label of the cohort's reach rows on that
+    date, else of the cohort's hand scores on that date, else 'Unscheduled'
+    (session_only_rows says why)."""
+    if not ("test_phase" in rc.columns or "phase_group" in rc.columns):
+        return
+    label: Dict[str, tuple] = {}
+    if pellets is not None and not pellets.empty and "test_phase" in pellets.columns:
+        pc = pellets[pellets["subject_id"].astype(str).str.startswith(cohort_id + "_")]
+        pday = pd.to_datetime(pc["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+        for d, tp, pg in zip(pday, pc["test_phase"],
+                             pc["phase_group"] if "phase_group" in pc.columns
+                             else [None] * len(pc)):
+            if isinstance(d, str) and not _blank(tp):
+                label.setdefault(d, (tp, pg))
+    if len(rc):
+        rday = pd.to_datetime(rc["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+        for d, tp, pg in zip(rday, rc.get("test_phase", pd.Series([None] * len(rc))),
+                             rc.get("phase_group", pd.Series([None] * len(rc)))):
+            if isinstance(d, str) and not _blank(tp):
+                label[d] = (tp, pg)
+    from ..backfill import UNSCHEDULED
+    got = [label.get(d, (UNSCHEDULED, UNSCHEDULED)) for d in out["session_date"]]
+    out["test_phase"] = [g[0] for g in got]
+    out["phase_group"] = [g[1] for g in got]
+
+
+# The attribute of build_cohort's frame naming the session-only videos that
+# have NO analysed video at all (hand_scored_only_rows): a tray scored by hand
+# at the bench whose video was never recorded, was lost, was set aside as
+# damaged, or is not filed yet. They are a subset of SESSION_ONLY_ATTR's
+# videos, so every per-reach document leaves them out the same way; the
+# sessions document writes their video-derived columns NA instead of 0.
+HAND_ONLY_ATTR = "hand_scored_only_videos"
+
+
+def hand_scored_only_rows(cohort_id: str, rc: pd.DataFrame, only: pd.DataFrame,
+                          pellets: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """One row per hand-scored tray of the cohort that has NO analysed video.
+
+    WHY: the hand scores are typed at the bench for every tray that is run,
+    whether or not a video of it exists. Built from the analysed videos alone,
+    the sessions document left such a tray out altogether -- and its hand
+    scores, which are a result of the session, with it. A reader comparing the
+    sessions document with the bench record found sessions missing. So every
+    hand-scored tray has a session row: the animal, the date and tray, the
+    phase, the day's weight and the hand scores are filled; everything that
+    comes from a video (reaches, attention, the algorithm's pellets and
+    outcomes, timing, kinematics) is NA, never 0 -- nothing was measured.
+
+    WHICH TRAYS: those of the hand-score table (``pellets``) with no row among
+    the reach rows (``rc``) and the session-only rows of filed trays
+    (``only``), compared by animal, day, tray letter and tray number. The row
+    is named as the tray's video would be (hand_scores_file.video_key), the
+    one name every tool gives the tray. It appears by itself when the video is
+    filed: the tray then has a row from the video and gets none from here.
+
+    A tray whose hand scores carry no tray number or no readable date cannot
+    be named and gets no row. The row is not a filed tray: it never makes its
+    day complete (day_reach_totals).
+    """
+    empty = pd.DataFrame(columns=list(rc.columns))
+    need = {"subject_id", "session_date", "tray_type", "tray_number"}
+    if pellets is None or pellets.empty or not need <= set(pellets.columns):
+        return empty
+    p = pellets[pellets["subject_id"].astype(str).str.startswith(cohort_id + "_")]
+    if p.empty:
+        return empty
+    from ..hand_scores_file import video_key
+    have_keys, have_names = set(), set()
+    for frame in (rc, only):
+        if frame is None or not len(frame) or not {"subject_id", "session_date", "tray_type",
+                                                    "run_number", "video_name"} <= set(frame.columns):
+            continue
+        day = pd.to_datetime(frame["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+        have_keys |= set(_tray_keys(frame["subject_id"], day, frame["tray_type"],
+                                    frame["run_number"]))
+        have_names |= set(frame["video_name"].astype(str))
+    pday = pd.to_datetime(p["session_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    rows: Dict[str, dict] = {}
+    for key in sorted(set(_tray_keys(p["subject_id"], pday, p["tray_type"], p["tray_number"])),
+                      key=lambda k: tuple("" if x is None else str(x) for x in k)):
+        subject, day, tray, number = key
+        if (number is None or tray in ("", "NAN", "NONE") or len(day) != 10
+                or key in have_keys):
+            continue
+        name = video_key(subject, day, tray, number)
+        if name in have_names or name in rows:
+            continue
+        rows[name] = {"subject_id": subject, "video_name": name, "session_date": day,
+                      "tray_type": tray, "run_number": number}
+    if not rows:
+        return empty
+    out = pd.DataFrame(list(rows.values()))
+    if "extended_features" in rc.columns:
+        out["extended_features"] = "{}"
+    _label_by_cohort_date(out, cohort_id, rc, pellets)
+    for c in rc.columns:
+        if c not in out.columns:
+            out[c] = None
     return out[list(rc.columns)]
 
 
@@ -681,10 +775,30 @@ def build_cohort(cohort_id: str, reach: pd.DataFrame, subjects: pd.DataFrame,
     With ``video_sessions`` (or ``video_pellets``) the frame also holds ONE
     session-only row for every filed tray with no reach (session_only_rows); its
     videos are named in ``frame.attrs[SESSION_ONLY_ATTR]``, and only the
-    sessions document keeps those rows (write_cohort)."""
+    sessions document keeps those rows (write_cohort). With ``pellets`` it
+    holds ONE more session-only row for every hand-scored tray with no analysed
+    video (hand_scored_only_rows), named in ``frame.attrs[HAND_ONLY_ATTR]``
+    as well."""
     rc = reach[reach["subject_id"].astype(str).str.startswith(cohort_id + "_")].copy()
     only = (session_only_rows(cohort_id, rc, video_sessions, video_pellets, pellets)
             if (video_sessions is not None or video_pellets is not None) else pd.DataFrame())
+    # ... and ONE row for every hand-scored tray with no analysed video
+    # (hand_scored_only_rows): session-only rows too, named apart because
+    # nothing was measured from a video on them.
+    hand = hand_scored_only_rows(cohort_id, rc, only, pellets) if len(rc) or len(only) \
+        else pd.DataFrame()
+    hand_only = sorted(set(hand["video_name"].astype(str))) if len(hand) else []
+    types_without_hand = None
+    if hand_only:
+        # How each column is typed WITHOUT the hand-scored-only rows (restored
+        # below): they must not change how a per-reach file writes a number.
+        filed_only = only.dropna(axis=1, how="all") if len(only) else only
+        types_without_hand = (pd.concat([rc, filed_only], ignore_index=True, sort=False)
+                              if len(filed_only) else rc).dtypes
+        # Joined as records, so a column neither kind of row has a value in
+        # stays empty and decides no column's type.
+        only = pd.DataFrame((only.to_dict("records") if len(only) else [])
+                            + hand.to_dict("records"), columns=list(rc.columns))
     session_only = sorted(set(only["video_name"].astype(str))) if len(only) else []
     if session_only and weights is not None and not weights.empty:
         cols_before = list(only.columns)
@@ -697,9 +811,20 @@ def build_cohort(cohort_id: str, reach: pd.DataFrame, subjects: pd.DataFrame,
         # to fill, so they cannot decide a column's type.
         only = only.dropna(axis=1, how="all")
         rc = pd.concat([rc, only], ignore_index=True, sort=False)
+        if types_without_hand is not None:
+            # A whole-number column of the reach table has no value on a
+            # hand-scored-only row; left alone, the gap would turn the column
+            # into decimals and every 4 in the per-reach files into 4.0. Kept
+            # as whole numbers that may be absent.
+            for c, before in types_without_hand.items():
+                if (c in rc.columns and rc[c].dtype != before
+                        and pd.api.types.is_integer_dtype(before)
+                        and pd.api.types.is_float_dtype(rc[c].dtype)):
+                    rc[c] = rc[c].astype("Int64")
     if rc.empty:
         return rc, []
     is_reach = ~rc["video_name"].astype(str).isin(set(session_only))
+    is_hand_only = rc["video_name"].astype(str).isin(set(hand_only))
 
     # 3. tracking-sheet columns, pivoted wide per animal, in tab order then sheet order
     sheet_cols: List[tuple] = []
@@ -723,7 +848,10 @@ def build_cohort(cohort_id: str, reach: pd.DataFrame, subjects: pd.DataFrame,
     subj = {}
     if subjects is not None and not subjects.empty:
         subj = {r["subject_id"]: r for r in subjects.to_dict("records")}
-    on_study = _cohort_still_on_study(cohort_id, rc, facts(cohort_id) or {})
+    # Judged from the videos, as before hand-scored-only rows existed: a row
+    # with no video says nothing about when the cohort was last recorded.
+    on_study = _cohort_still_on_study(cohort_id, rc[~is_hand_only] if hand_only else rc,
+                                      facts(cohort_id) or {})
     animals = {sid: _animal(sid, cohort_id, wide.get(sid, {}), subj.get(sid, {}),
                             facts(sid) or {}, lab, on_study)
                for sid in rc["subject_id"].unique()}
@@ -777,9 +905,12 @@ def build_cohort(cohort_id: str, reach: pd.DataFrame, subjects: pd.DataFrame,
     # the animal's reaches over the whole testing day (day_reach_totals says why)
     video = rc["video_name"]
     # A session-only row is not a reach: its tray's count is 0.
-    cols["Video_Reaches_AI"] = video.map(video[is_reach].value_counts()).fillna(0).astype("Int64")
+    # A hand-scored tray with no analysed video has no count at all: NA, not 0.
+    cols["Video_Reaches_AI"] = (video.map(video[is_reach].value_counts()).fillna(0)
+                                .astype("Int64").mask(is_hand_only))
     cols["Day_Total_Reaches_AI"], cols["Day_Total_Reaches_Complete"] = day_reach_totals(
-        rc, cols["Test_Date"], pellets, video_pellets, is_reach)
+        rc, cols["Test_Date"], pellets, video_pellets, is_reach,
+        not_filed=is_hand_only if hand_only else None)
     seg = rc[is_reach].groupby(["video_name", "segment_num"]).agg(
         o=("segment_outcome", "first"), att=("attention_score", "first")).reset_index()
     per_video = seg.groupby("video_name").agg(
@@ -884,6 +1015,8 @@ def build_cohort(cohort_id: str, reach: pd.DataFrame, subjects: pd.DataFrame,
 
     if session_only:
         out.attrs[SESSION_ONLY_ATTR] = session_only
+    if hand_only:
+        out.attrs[HAND_ONLY_ATTR] = hand_only
 
     reach_rows = {r["VariableName"]: r for r in dd.REACH_DATA}
     rows = (dd.ODC_REACH_ANIMAL + dd.ODC_REACH_SESSION
@@ -1065,6 +1198,9 @@ def write_cohort(out_dir: Path, cohort_id: str, df: pd.DataFrame, rows: List[dic
     # belong in the sessions document only -- no reaches means no REACH rows --
     # so every per-reach document is written from the reach rows alone.
     session_only = set(df.attrs.get(SESSION_ONLY_ATTR) or ())
+    # Those of them that are hand-scored trays with no analysed video
+    # (hand_scored_only_rows): video-derived columns NA in the sessions document.
+    hand_only = set(df.attrs.get(HAND_ONLY_ATTR) or ())
     all_rows = df
     if session_only:
         df = df[~df["video_name"].astype(str).isin(session_only)]
@@ -1148,7 +1284,8 @@ def write_cohort(out_dir: Path, cohort_id: str, df: pd.DataFrame, rows: List[dic
             ex2.blank_cohort_fields = dict(exclusions.blank_cohort_fields)
             before_all = session_frame
             session_frame, report_all = export_exclusions.apply(
-                session_frame, ex2, cohort_id=cohort_id, session_only=session_only)
+                session_frame, ex2, cohort_id=cohort_id, session_only=session_only,
+                hand_scored_only=hand_only)
             exclusion_report += [r for r in report_all
                                  if str(r.get("video_name")) in session_only]
             lost = analysis_reaches.days_that_lost_a_tray(before_all, session_frame)
@@ -1158,6 +1295,8 @@ def write_cohort(out_dir: Path, cohort_id: str, df: pd.DataFrame, rows: List[dic
     # The sessions file is built from the analysis rows under their internal
     # names; both are published under the level-first names together below.
     kw = {"session_only": session_only} if session_only else {}
+    if hand_only:
+        kw["hand_scored_only"] = hand_only
     # The session measurements (session_metrics) are computed HERE, in the main
     # export, from the same rows -- never in a file derived from this one.
     # ``session_sources`` (session_metrics.prepare) brings what the reach rows do
@@ -1199,7 +1338,9 @@ def write_cohort(out_dir: Path, cohort_id: str, df: pd.DataFrame, rows: List[dic
     entry["analysis_columns"] = int(len(analysis.columns))
     entry["analysis_rows"] = int(len(analysis))          # after the exclusion pass
     entry["session_rows"] = int(len(sessions))
-    entry["session_rows_without_reaches"] = int(len(session_only & set(
+    entry["session_rows_without_reaches"] = int(len((session_only - hand_only) & set(
+        sessions["video_name"].astype(str)))) if len(sessions) and "video_name" in sessions else 0
+    entry["session_rows_hand_scored_only"] = int(len(hand_only & set(
         sessions["video_name"].astype(str)))) if len(sessions) and "video_name" in sessions else 0
     entry["session_columns"] = int(len(sessions.columns)) if len(sessions) else 0
     entry["_analysis_dictionary"] = analysis_rows

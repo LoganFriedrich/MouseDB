@@ -60,7 +60,9 @@ because the reasons written beside the files have always named them.)
                 sound. Its percentages are out of the pellets found
                 (analysis_sessions). A tray whose hand scores number other than
                 20 (one left out, one typed under the wrong number) has its
-                hand-score columns blanked; its reaches are unaffected.
+                hand-score columns blanked; its reaches are unaffected. This
+                holds for a hand-scored tray with no analysed video too (its
+                session row is kept, the hand-score columns blanked).
 8. archive   -- a recording whose seats the archive's OWN single-animal cuts
                 name for animals the recording's name does not list (an archive
                 that kept its own cuts names every animal twice, typed
@@ -657,6 +659,23 @@ def compute(snapshot_dir, pipeline_root=None, sheets_dir=None) -> Exclusions:
             ex.blank(str(video), MANUAL_FIELDS,
                      "hand-score count: this tray has %d pellets hand scored, not %d"
                      % (len(scored), PELLETS_PER_TRAY))
+    # The same for a hand-scored tray with no analysed video, which has a
+    # session row of its own (odc_reaches.hand_scored_only_rows) under the
+    # name its video would have.
+    from ..hand_scores_file import video_key
+    filed_keys = {(str(sid), d, str(tt), int(tn))
+                  for sid, d, tt, tn in zip(videos["subject_id"], videos["d"],
+                                            videos["tray_type"], videos["run_number"])
+                  if not pd.isna(tn)}
+    filed_names = set(videos["video_name"].astype(str))
+    for key, scored in hand.items():
+        if len(scored) == PELLETS_PER_TRAY or key in filed_keys:
+            continue
+        name = video_key(*key)
+        if name not in filed_names:
+            ex.blank(name, MANUAL_FIELDS,
+                     "hand-score count: this tray has %d pellets hand scored, not %d"
+                     % (len(scored), PELLETS_PER_TRAY))
 
     # 8: archive names -- a recording whose seats the archive's own cuts name
     # for animals its name does not list. Every video cut from it is left out.
@@ -763,7 +782,8 @@ def archive_conflicts(pipeline_root: Optional[Path]) -> Optional[List[dict]]:
 # ----------------------------------------------------------------- applying
 
 def apply(frame: pd.DataFrame, ex: Exclusions, cohort_id: str = "",
-          missing_word: str = "NA", session_only=()) -> Tuple[pd.DataFrame, List[dict]]:
+          missing_word: str = "NA", session_only=(),
+          hand_scored_only=()) -> Tuple[pd.DataFrame, List[dict]]:
     """Return (frame with exclusions applied, report rows).
 
     Applied to ONE cohort's analysis per-reach frame; cohort_id names it. The
@@ -777,8 +797,16 @@ def apply(frame: pd.DataFrame, ex: Exclusions, cohort_id: str = "",
     ``session_only`` names the videos whose one row is a session-only row (a
     filed tray with no reach, odc_reaches.session_only_rows): left out, it is
     reported as a session row with 0 reach rows, not as one reach row.
+
+    ``hand_scored_only`` names the rows of hand-scored trays with no analysed
+    video (odc_reaches.hand_scored_only_rows). Every reason a video is left
+    out is about the VIDEO (whose it is, what it was cut from, how it was
+    cut), and such a row holds nothing from a video -- only what was typed at
+    the bench -- so it is never left out by a video's name. A blanked column
+    (a tray with other than 20 hand scores) is blanked on it like on any row.
     """
     session_only = {str(v) for v in (session_only or ())}
+    hand_scored_only = {str(v) for v in (hand_scored_only or ())}
     report: List[dict] = []
     if frame.empty:
         return frame, report
@@ -817,7 +845,8 @@ def apply(frame: pd.DataFrame, ex: Exclusions, cohort_id: str = "",
                           "derived wrongly and are left out" % (bad, cohort))
                 ex.blank_cohort_fields[cohort] = {f: reason for f in PHASE_FIELDS}
 
-    drop = out["video_name"].astype(str).isin(ex.drop_videos)
+    drop = (out["video_name"].astype(str).isin(ex.drop_videos)
+            & ~out["video_name"].astype(str).isin(hand_scored_only))
     for video, group in out[drop].groupby("video_name"):
         no_reach = str(video) in session_only
         report.append(entry(left_out="session row (tray with no reach)" if no_reach
